@@ -811,8 +811,23 @@ bool Tennis(PlayState* play, Player* hero, Input* input, u8 attacking) {
     }
     // A light ball: a slash to meet it, and back it goes
     f32 speed = MAX(ball->speedXZ, 10.0f);
+    // (how far off it is along the floor, and how high above him: from up there it comes down steeply, and too close
+    // under Ganondorf it would pass over his head)
+    f32 hd = Math_Vec3f_DistXZ(&hero->actor.world.pos, &ball->world.pos);
+    f32 dy = ball->world.pos.y - (hero->actor.world.pos.y + 40.0f);
 
-    if ((sH.swingBall != ball) && (d < MAX(GdfTune("hero.swing_range", 170.0f), speed * 7.0f))) {
+    if ((sH.swingBall != ball) && (hero->actor.xzDistToPlayer < GdfTune("hero.rally_distance", 380.0f)) &&
+        (hd > GdfTune("hero.swing_range", 170.0f)) && (hero->actor.bgCheckFlags & BGCHECKFLAG_GROUND)) {
+        // Too close for a rally: he backs away from Ganondorf, facing him, ready, so the ball comes in at a slant he
+        // can meet
+        hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = hero->actor.yawTowardsPlayer;
+        SetStick(play, input, (s16)(hero->actor.yawTowardsPlayer + 0x8000), 127.0f);
+        input->cur.button = BTN_Z;
+        input->press.button = 0;
+        return true;
+    }
+    if ((sH.swingBall != ball) && (hd < MAX(GdfTune("hero.swing_range", 170.0f), speed * 7.0f)) &&
+        (dy < GdfTune("hero.swing_height", 160.0f))) {
         sH.swingBall = ball;
         sH.swingGood = Rand_ZeroOne() < GdfTune("hero.tennis_skill", 0.8f);
         sH.spin = 0;
@@ -825,7 +840,8 @@ bool Tennis(PlayState* play, Player* hero, Input* input, u8 attacking) {
         PadUtils_UpdateRelXY(input);
         return true;
     }
-    if ((sH.swingBall == ball) && sH.swingGood && (d < MAX(110.0f, speed * 2.5f))) {
+    if ((sH.swingBall == ball) && sH.swingGood && (hd < MAX(110.0f, speed * 2.5f)) &&
+        (fabsf(dy) < GdfTune("hero.swing_height", 160.0f))) {
         BossGanon_HeroReturnBall(play, ball);
         sH.swingBall = nullptr; // (ready for it when it comes back)
         return false;
