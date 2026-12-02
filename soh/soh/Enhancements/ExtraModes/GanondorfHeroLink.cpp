@@ -11,6 +11,7 @@
 //  - his hearts, and double defence (every hit on him halved)
 // Beaten, he falls and stays down (the ending with the roles swapped comes next). Every number is tunable (hero.*).
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
+#include "soh/frame_interpolation.h"
 #include "soh/ShipInit.hpp"
 #include "soh/cvar_prefixes.h"
 #include <libultraship/bridge/consolevariablebridge.h>
@@ -24,6 +25,8 @@ extern "C" {
 #include "overlays/actors/ovl_En_Bom/z_en_bom.h"
 #include "overlays/actors/ovl_Magic_Fire/z_magic_fire.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
+#include "objects/object_link_boy/object_link_boy.h"
+#include "assets/objects/object_tw/object_tw.h"
 #include "GanondorfTuning.h"
 #include "PlayAsGanondorf.h"
 #include "GanondorfHeroLink.h"
@@ -48,7 +51,7 @@ static void StunGanondorf(PlayState* play, bool light);
 
 namespace {
 
-enum HeroAct : u8 { HA_NONE, HA_BOW, HA_BOMB, HA_DIN, HA_NAYRU, HA_DRINK };
+enum HeroAct : u8 { HA_NONE, HA_BOW, HA_BOMB, HA_DIN, HA_NAYRU, HA_DRINK, HA_RUSH, HA_BEAM, HA_HOOK };
 
 #define HERO_ARROWS 8
 
@@ -84,6 +87,21 @@ struct HeroState {
     bool engaged = false;
     s16 strafe = 0;     // his drift along the edge
     s16 closeT = 0;     // frames Ganondorf has been right on him
+    // His own arts: the four-fold thrust, the Master Sword's beam, the Longshot up to Ganondorf
+    s16 specialCd = 240;
+    s16 pierceT = 0;    // frames one of them strikes Ganondorf even in the air
+    Vec3f from = {}, to = {}; // a thrust's line
+    bool struck = false;
+    s16 lunge = 0;
+    // the beam: where it starts, its way, how far it's reached, how wide it is
+    Vec3f beamFrom = {};
+    s16 beamYaw = 0, beamPitch = 0;
+    f32 beamDist = 0.0f, beamMax = 0.0f, beamScale = 0.0f, beamRoll = 0.0f;
+    bool beamOn = false;
+    // the Longshot: its tip, and whether it's hooked in him
+    Vec3f tip = {};
+    bool hookOut = false, hooked = false;
+    f32 fallVel = 0.0f;
 };
 HeroState sH;
 
@@ -174,6 +192,10 @@ void EndAct(PlayState* play, Player* hero) {
         sH.bomb->velocity.y = 2.0f; // (dropped where he stands, still lit)
     }
     sH.bomb = nullptr;
+    if ((sH.act == HA_RUSH) || (sH.act == HA_BEAM) || (sH.act == HA_HOOK)) {
+        sH.specialCd = (s16)((f32)Tune("hero.special_wait", 360.0f, 30, 5000) + Rand_ZeroFloat(120.0f));
+    }
+    sH.hookOut = sH.hooked = false;
     sH.act = HA_NONE;
     hero->stateFlags3 &= ~PLAYER_STATE3_PAUSE_ACTION_FUNC;
     hero->itemAction = PLAYER_IA_SWORD_MASTER;
@@ -220,6 +242,312 @@ void ShootArrow(PlayState* play, Player* hero) {
     }
     sH.arrows[sH.arrowNext] = &arrow->actor;
     sH.arrowNext = (sH.arrowNext + 1) % HERO_ARROWS;
+}
+
+// Ganondorf's chest (Link, under him, is where he is)
+Vec3f GanonChest(PlayState* play) {
+    Vec3f at = GET_PLAYER(play)->actor.world.pos;
+
+    at.y += GdfTune("hero.ganon_chest", 70.0f);
+    return at;
+}
+
+// One of his own arts strikes Ganondorf: a hit he feels even in the air (no stun)
+void StrikeGanondorf(PlayState* play, Player* hero, const char* dmgKey, f32 dmgDef) {
+    Player* player = GET_PLAYER(play);
+    Vec3f at = GanonChest(play);
+
+    sH.pierceT = 4;
+    Actor_SetPlayerKnockbackSmall(play, &hero->actor, 4.0f, Math_Vec3f_Yaw(&hero->actor.world.pos, &player->actor.world.pos),
+                                  2.0f, (u32)Tune(dmgKey, dmgDef, 0, 255));
+    EffectSsHitMark_SpawnFixedScale(play, 0, &at);
+    Audio_PlayActorSound2(&player->actor, NA_SE_IT_SWORD_STRIKE);
+}
+
+// On the floor under him (or where he is, if there's none)
+void ToFloor(PlayState* play, Player* hero) {
+    Vec3f probe = hero->actor.world.pos;
+    CollisionPoly* poly;
+    s32 bgId;
+    f32 floorY;
+
+    probe.y += 60.0f;
+    floorY = BgCheck_EntityRaycastFloor3(&play->colCtx, &poly, &bgId, &probe);
+    if (floorY > (BGCHECK_Y_MIN + 1.0f)) {
+        hero->actor.world.pos.y = floorY;
+        hero->actor.velocity.y = 0.0f;
+    }
+}
+
+// Not through a wall: as far along the way as the room allows
+Vec3f ClampToRoom(PlayState* play, Vec3f from, Vec3f to) {
+    Vec3f a = from;
+    Vec3f b = to;
+    Vec3f hit;
+    CollisionPoly* poly;
+    s32 bgId;
+
+    a.y += 40.0f;
+    b.y += 40.0f;
+    if (BgCheck_EntityLineTest1(&play->colCtx, &a, &b, &hit, &poly, true, false, false, true, &bgId)) {
+        f32 dx = hit.x - from.x;
+        f32 dz = hit.z - from.z;
+        f32 l = sqrtf(SQ(dx) + SQ(dz));
+        f32 back = (l > 30.0f) ? (l - 30.0f) / l : 0.0f;
+
+        to.x = from.x + dx * back;
+        to.z = from.z + dz * back;
+    }
+    return to;
+}
+
+// The four-fold thrust: four lunges in a blink, each right through where Ganondorf stands and out the other side,
+// criss-crossing the room, his sword thrust out ahead of him
+void RunRush(PlayState* play, Player* hero, s16 t) {
+    s16 len = (s16)Tune("hero.rush_lunge_frames", 14.0f, 6, 60);
+    s16 i = t / len;
+    s16 k = t % len;
+    s16 dash = (s16)Tune("hero.rush_dash_frames", 5.0f, 2, 30);
+
+    if (i >= (s16)Tune("hero.rush_count", 4.0f, 1, 8)) {
+        EndAct(play, hero);
+        return;
+    }
+    if (k == 0) {
+        // Through him and on, at a new angle each time
+        Vec3f foe = GET_PLAYER(play)->actor.world.pos;
+        s16 yaw = Math_Vec3f_Yaw(&hero->actor.world.pos, &foe) + (s16)Rand_CenteredFloat(0x1800);
+        f32 past = GdfTune("hero.rush_past", 140.0f);
+
+        sH.from = hero->actor.world.pos;
+        sH.to = foe;
+        sH.to.x += Math_SinS(yaw) * past;
+        sH.to.z += Math_CosS(yaw) * past;
+        sH.to = ClampToRoom(play, sH.from, sH.to);
+        sH.struck = false;
+        hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = yaw;
+        Anim(play, hero, gPlayerAnim_link_fighter_pierce_kiru, false, -2.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
+        Audio_PlayActorSound2(&hero->actor, (i == 0) ? NA_SE_VO_LI_SWORD_L : NA_SE_VO_LI_SWORD_N);
+    }
+    if (k <= dash) {
+        f32 u = (f32)k / dash;
+        Vec3f was = hero->actor.world.pos;
+        Vec3f at = was;
+
+        hero->actor.world.pos.x = sH.from.x + (sH.to.x - sH.from.x) * u;
+        hero->actor.world.pos.z = sH.from.z + (sH.to.z - sH.from.z) * u;
+        ToFloor(play, hero);
+        // (a streak of light behind him)
+        at.y += 40.0f;
+        Sparkles(play, &at, 2, 255, 255, 170);
+        // Through him: struck, once each lunge
+        if (!sH.struck) {
+            Vec3f foe = GET_PLAYER(play)->actor.world.pos;
+            f32 ax = hero->actor.world.pos.x - was.x;
+            f32 az = hero->actor.world.pos.z - was.z;
+            f32 l2 = SQ(ax) + SQ(az);
+            f32 v = (l2 > 0.01f) ? CLAMP(((foe.x - was.x) * ax + (foe.z - was.z) * az) / l2, 0.0f, 1.0f) : 0.0f;
+            f32 dx = was.x + ax * v - foe.x;
+            f32 dz = was.z + az * v - foe.z;
+
+            if ((SQ(dx) + SQ(dz)) < SQ(GdfTune("hero.rush_reach", 60.0f))) {
+                sH.struck = true;
+                StrikeGanondorf(play, hero, "hero.rush_damage", 4.0f);
+            }
+        }
+    }
+}
+
+// The Master Sword's beam: the blade raised and charged with light, then a beam of it straight at Ganondorf (Koume's
+// beam, in the Light Arrow's gold). His cape held up (R) turns it aside; otherwise it strikes him, even in the air
+void RunBeam(PlayState* play, Player* hero, s16 t) {
+    s16 charge = (s16)Tune("hero.beam_charge", 24.0f, 4, 120);
+
+    if (t == 0) {
+        Anim(play, hero, gPlayerAnim_link_fighter_power_kiru_start, false);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_CHARGE);
+    }
+    if (t < charge) {
+        Vec3f at = AheadOf(hero, 95.0f, 10.0f);
+
+        Sparkles(play, &at, 1, 255, 230, 120);
+        return;
+    }
+    if (t == charge) {
+        Vec3f foe = GanonChest(play);
+        f32 dx, dy, dz;
+
+        Anim(play, hero, gPlayerAnim_link_fighter_Lpower_jump_kiru_end, false, -2.0f);
+        sH.beamFrom = AheadOf(hero, 55.0f, 30.0f);
+        dx = foe.x - sH.beamFrom.x;
+        dy = foe.y - sH.beamFrom.y;
+        dz = foe.z - sH.beamFrom.z;
+        sH.beamYaw = RADF_TO_BINANG(Math_FAtan2F(dx, dz));
+        sH.beamPitch = RADF_TO_BINANG(Math_FAtan2F(-dy, sqrtf(SQ(dx) + SQ(dz))));
+        sH.beamMax = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
+        sH.beamDist = 0.0f;
+        sH.beamScale = GdfTune("hero.beam_width", 0.01f);
+        sH.beamOn = true;
+        sH.struck = false;
+        Audio_PlayActorSound2(&hero->actor, NA_SE_EN_TWINROBA_SHOOT_FIRE);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+    }
+    if (sH.beamOn) {
+        sH.beamRoll += -0.3f;
+        if (!sH.struck) {
+            sH.beamDist = MIN(sH.beamDist + GdfTune("hero.beam_speed", 70.0f), sH.beamMax);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_EN_TWINROBA_MS_FIRE - SFX_FLAG);
+            if (sH.beamDist >= sH.beamMax) {
+                // It reaches where he was: still there, it strikes (or his cape turns it)
+                Player* player = GET_PLAYER(play);
+                Vec3f end = sH.beamFrom;
+                Vec3f foe = GanonChest(play);
+                f32 cp = Math_CosS(sH.beamPitch);
+
+                end.x += Math_SinS(sH.beamYaw) * cp * sH.beamDist;
+                end.y -= Math_SinS(sH.beamPitch) * sH.beamDist;
+                end.z += Math_CosS(sH.beamYaw) * cp * sH.beamDist;
+                sH.struck = true;
+                if (Math_Vec3f_DistXYZ(&end, &foe) < GdfTune("hero.beam_hit_radius", 70.0f)) {
+                    if (PlayAsGanondorf_IsCapeShielding()) {
+                        EffectSsHitMark_SpawnFixedScale(play, 1, &end);
+                        Audio_PlayActorSound2(&player->actor, NA_SE_IT_SHIELD_REFLECT_MG);
+                        Sparkles(play, &end, 10, 255, 230, 120);
+                    } else {
+                        StrikeGanondorf(play, hero, "hero.beam_damage", 12.0f);
+                        Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
+                        Sparkles(play, &end, 14, 255, 255, 170);
+                    }
+                } else {
+                    // Missed: on to the wall
+                    sH.beamMax = GdfTune("hero.beam_length", 1400.0f);
+                    sH.struck = false;
+                    sH.beamDist += 1.0f;
+                    if (sH.beamDist >= sH.beamMax) {
+                        sH.struck = true;
+                    }
+                }
+            }
+        } else {
+            Math_ApproachF(&sH.beamScale, 0.0f, 1.0f, 0.0008f);
+            if (sH.beamScale <= 0.0f) {
+                sH.beamOn = false;
+            }
+        }
+        return;
+    }
+    if (t > charge + 30) {
+        EndAct(play, hero);
+    }
+}
+
+// The Longshot: hooked into Ganondorf where he floats, it pulls him up to him; one slash, and down he drops
+void RunHook(PlayState* play, Player* hero, s16 t) {
+    Vec3f foe = GanonChest(play);
+    Vec3f hand = (hero->unk_3C8.y != 0.0f) ? hero->unk_3C8 : AheadOf(hero, 45.0f, 15.0f);
+
+    if (t == 0) {
+        hero->itemAction = hero->heldItemAction = PLAYER_IA_LONGSHOT;
+        Player_SetModelGroup(hero, PLAYER_MODELGROUP_HOOKSHOT);
+        Anim(play, hero, gPlayerAnim_link_hook_shot_ready, false);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_HOOKSHOT_READY);
+        sH.hookOut = sH.hooked = false;
+        sH.fallVel = 0.0f;
+        sH.struck = false;
+        sH.lunge = 0;
+        return;
+    }
+    if (t < 12) {
+        return;
+    }
+    if (t == 12) {
+        sH.tip = hand;
+        sH.hookOut = true;
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_HOOKSHOT_CHAIN);
+    }
+    if (!sH.hooked && !sH.struck && (sH.lunge == 0)) {
+        // Out it flies (true to him: he can't dodge a Longshot so close)
+        f32 d = Math_Vec3f_DistXYZ(&sH.tip, &foe);
+        f32 step = GdfTune("hero.hook_speed", 66.0f);
+
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_HOOKSHOT_CHAIN - SFX_FLAG);
+        if (d <= step) {
+            sH.tip = foe;
+            sH.hooked = true;
+            Audio_PlayActorSound2(&GET_PLAYER(play)->actor, NA_SE_IT_HOOKSHOT_STICK_OBJ);
+            Anim(play, hero, gPlayerAnim_link_hook_fly_start, false);
+        } else {
+            sH.tip.x += (foe.x - sH.tip.x) / d * step;
+            sH.tip.y += (foe.y - sH.tip.y) / d * step;
+            sH.tip.z += (foe.z - sH.tip.z) / d * step;
+        }
+        if (t > 40) {
+            EndAct(play, hero); // (out of reach)
+            sH.hookOut = false;
+        }
+        return;
+    }
+    if (sH.hooked) {
+        // Pulled up along the chain to him
+        Vec3f pos = hero->actor.world.pos;
+        f32 dx = foe.x - pos.x;
+        f32 dy = (foe.y - 45.0f) - pos.y;
+        f32 dz = foe.z - pos.z;
+        f32 d = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
+        f32 step = GdfTune("hero.hook_pull", 26.0f);
+
+        sH.tip = foe;
+        hero->actor.velocity.y = 0.0f;
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_HOOKSHOT_RECEIVE - SFX_FLAG);
+        if (d > GdfTune("hero.hook_slash_range", 60.0f)) {
+            hero->actor.world.pos.x += dx / d * MIN(step, d);
+            hero->actor.world.pos.y += dy / d * MIN(step, d);
+            hero->actor.world.pos.z += dz / d * MIN(step, d);
+            return;
+        }
+        // In reach: one slash
+        sH.hooked = false;
+        sH.hookOut = false;
+        sH.struck = true;
+        hero->itemAction = hero->heldItemAction = PLAYER_IA_SWORD_MASTER;
+        Player_SetModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
+        Anim(play, hero, gPlayerAnim_link_fighter_Lpower_jump_kiru_hit, false, -2.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+        StrikeGanondorf(play, hero, "hero.hook_damage", 8.0f);
+        sH.fallVel = 2.0f;
+        sH.lunge = 2; // (falling)
+        return;
+    }
+    if (sH.lunge == 2) {
+        // Down he drops, and lands
+        Vec3f probe = hero->actor.world.pos;
+        CollisionPoly* poly;
+        s32 bgId;
+        f32 floorY;
+
+        probe.y += 10.0f;
+        floorY = BgCheck_EntityRaycastFloor3(&play->colCtx, &poly, &bgId, &probe);
+        sH.fallVel = MAX(sH.fallVel - 1.6f, -30.0f);
+        hero->actor.world.pos.y += sH.fallVel;
+        hero->actor.velocity.y = 0.0f;
+        if ((floorY > (BGCHECK_Y_MIN + 1.0f)) && (hero->actor.world.pos.y <= floorY)) {
+            hero->actor.world.pos.y = floorY;
+            Audio_PlayActorSound2(&hero->actor, NA_SE_PL_LAND);
+            Anim(play, hero, gPlayerAnim_link_fighter_jump_kiru_finsh_end, false, -2.0f);
+            sH.lunge = 3;
+            sH.beamRoll = 0.0f; // (frames since he landed)
+        } else if (sH.t > 200) {
+            EndAct(play, hero); // (no floor under him: let the game take him)
+        }
+        return;
+    }
+    // Landed: a moment, then on
+    sH.beamRoll += 1.0f;
+    if (sH.beamRoll > 14.0f) {
+        EndAct(play, hero);
+    }
 }
 
 void RunAct(PlayState* play, Player* hero, Input* input) {
@@ -335,6 +663,18 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
             } else if (t >= 56) {
                 EndAct(play, hero);
             }
+            break;
+
+        case HA_RUSH:
+            RunRush(play, hero, t);
+            break;
+
+        case HA_BEAM:
+            RunBeam(play, hero, t);
+            break;
+
+        case HA_HOOK:
+            RunHook(play, hero, t);
             break;
 
         case HA_DRINK:
@@ -928,6 +1268,12 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     if (sH.shockT > 0) {
         sH.shockT--;
     }
+    if (sH.pierceT > 0) {
+        sH.pierceT--;
+    }
+    if ((sH.specialCd > 0) && (sH.act == HA_NONE)) {
+        sH.specialCd--;
+    }
     LightArrowsReach(play);
     if (sH.nayru > 0) {
         sH.nayru--;
@@ -995,6 +1341,29 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
             StartAct(play, hero, HA_BOW);
             RunAct(play, hero, input);
             return;
+        }
+        // His own arts, now and then: the Longshot up to Ganondorf aloft, the sword's beam from afar, and the four-fold
+        // thrust when he stands on the floor
+        if ((sH.specialCd == 0) && (sH.stunT == 0) && (sH.shockT == 0) && Tune("hero.specials", 1.0f, 0, 1)) {
+            u8 art = HA_NONE;
+
+            if (GanondorfAloft()) {
+                if ((d > 200.0f) && (d < GdfTune("hero.hook_range", 900.0f)) &&
+                    (Rand_ZeroOne() < GdfTune("hero.hook_chance", 0.006f))) {
+                    art = HA_HOOK;
+                } else if ((d > 220.0f) && (Rand_ZeroOne() < GdfTune("hero.beam_chance", 0.004f))) {
+                    art = HA_BEAM;
+                }
+            } else if ((d > 150.0f) && (d < 450.0f) && (Rand_ZeroOne() < GdfTune("hero.rush_chance", 0.006f))) {
+                art = HA_RUSH;
+            } else if ((d > 260.0f) && (Rand_ZeroOne() < GdfTune("hero.beam_chance", 0.004f))) {
+                art = HA_BEAM;
+            }
+            if (art != HA_NONE) {
+                StartAct(play, hero, art);
+                RunAct(play, hero, input);
+                return;
+            }
         }
         if ((d > GdfTune("hero.ranged_from", 300.0f)) && (sH.cooldown == 0)) {
             bool bomb = (d < 650.0f) && Tune("hero.bombs", 1.0f, 0, 1) && !GanondorfAloft() && (Rand_ZeroOne() < 0.4f);
@@ -1112,6 +1481,58 @@ extern "C" s32 GdfHero_Fallen(Player* hero, PlayState* play) {
     return true;
 }
 
+// The beam of light, and the Longshot's chain and tip
+static void GdfHero_DrawArts(Player* hero, PlayState* play) {
+    if (!sH.beamOn && !sH.hookOut) {
+        return;
+    }
+    OPEN_DISPS(play->state.gfxCtx);
+    Matrix_Push();
+    if (sH.beamOn && (sH.beamDist > 1.0f)) {
+        u8 alpha = (u8)CLAMP(sH.beamScale * 100.0f * 255.0f, 0.0f, 255.0f);
+
+        Gfx_SetupDL_25Xlu(play->state.gfxCtx);
+        gSPSegment(POLY_XLU_DISP++, 0xC,
+                   (uintptr_t)Gfx_TexScrollEx(play->state.gfxCtx, 0, (u8)(play->gameplayFrames * -0xF), 0x20, 0x40, 0,
+                                              -0xF));
+        // (the Light Arrow's gold)
+        gDPSetPrimColor(POLY_XLU_DISP++, 0, 0, 255, 255, 190, alpha);
+        gDPSetEnvColor(POLY_XLU_DISP++, 255, 190, 0, 128);
+        Matrix_Translate(sH.beamFrom.x, sH.beamFrom.y, sH.beamFrom.z, MTXMODE_NEW);
+        Matrix_RotateY(BINANG_TO_RAD(sH.beamYaw), MTXMODE_APPLY);
+        Matrix_RotateX(BINANG_TO_RAD(sH.beamPitch), MTXMODE_APPLY);
+        Matrix_RotateZ(sH.beamRoll, MTXMODE_APPLY);
+        Matrix_Scale(sH.beamScale, sH.beamScale, (sH.beamDist * 0.01f * 98.0f) / 20000.0f, MTXMODE_APPLY);
+        gSPMatrix(POLY_XLU_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_LOAD | G_MTX_MODELVIEW | G_MTX_NOPUSH);
+        gSPDisplayList(POLY_XLU_DISP++, (Gfx*)gTwinrovaBeamDL);
+    }
+    if (sH.hookOut) {
+        Vec3f hand = (hero->unk_3C8.y != 0.0f) ? hero->unk_3C8 : hero->actor.world.pos;
+        f32 dx = hand.x - sH.tip.x;
+        f32 dy = hand.y - sH.tip.y;
+        f32 dz = hand.z - sH.tip.z;
+        f32 xz = sqrtf(SQ(dx) + SQ(dz));
+
+        Gfx_SetupDL_25Opa(play->state.gfxCtx);
+        // The tip, pointing along the chain away from him
+        Matrix_Translate(sH.tip.x, sH.tip.y, sH.tip.z, MTXMODE_NEW);
+        Matrix_RotateY(Math_FAtan2F(-dx, -dz), MTXMODE_APPLY);
+        Matrix_RotateX(Math_FAtan2F(dy, xz), MTXMODE_APPLY);
+        Matrix_Scale(0.01f, 0.01f, 0.01f, MTXMODE_APPLY);
+        gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+        gSPDisplayList(POLY_OPA_DISP++, (Gfx*)gLinkAdultHookshotTipDL);
+        // The chain, from the tip back to his hand (as the game's hookshot draws it)
+        Matrix_Translate(sH.tip.x, sH.tip.y, sH.tip.z, MTXMODE_NEW);
+        Matrix_RotateY(Math_FAtan2F(dx, dz), MTXMODE_APPLY);
+        Matrix_RotateX(Math_FAtan2F(-dy, xz), MTXMODE_APPLY);
+        Matrix_Scale(0.015f, 0.015f, sqrtf(SQ(dy) + SQ(xz)) * 0.01f, MTXMODE_APPLY);
+        gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+        gSPDisplayList(POLY_OPA_DISP++, (Gfx*)gLinkAdultHookshotChainDL);
+    }
+    Matrix_Pop();
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
 extern "C" void GdfHero_Draw(Player* hero, PlayState* play) {
     s32 age = gSaveContext.linkAge;
     u8 bItem = gSaveContext.equips.buttonItems[0];
@@ -1145,6 +1566,7 @@ extern "C" void GdfHero_Draw(Player* hero, PlayState* play) {
         POLY_OPA_DISP = Play_SetFog(play, POLY_OPA_DISP);
     }
     CLOSE_DISPS(play->state.gfxCtx);
+    GdfHero_DrawArts(hero, play);
 }
 
 extern "C" s32 GdfHero_OwnsMagic(Actor* magicParent) {
@@ -1173,7 +1595,8 @@ extern "C" s32 GdfHero_GanondorfStunned(void) {
 }
 
 extern "C" s32 GdfHero_ShieldsGanondorf(PlayState* play) {
-    return (play != nullptr) && ((u32)(play->gameplayFrames - sH.seenFrame) < 3) && sH.engaged && GanondorfAloft();
+    return (play != nullptr) && ((u32)(play->gameplayFrames - sH.seenFrame) < 3) && sH.engaged && GanondorfAloft() &&
+           (sH.pierceT == 0); // (his own arts strike him even there)
 }
 
 // Stunned: by a rally he loses or his own Big Magic, down on his knees once he lands; by a Light Arrow, the game's
