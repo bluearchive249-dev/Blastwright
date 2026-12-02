@@ -645,6 +645,7 @@ static void BossGanon_Player_SetPiece(EnGanonMant* piece, Vec3f* center, Vec3f* 
     piece->overrideBaseYaw = BossGanon_Player_OutwardYaw(&piece->overrideRoots[GANON_MANT_NUM_STRANDS / 2]);
     piece->capsules = caps;
     piece->capsuleCount = GDF_CLOAK_CAPSULES;
+    piece->capsuleFirstJoint = 0;
     if (piece != like) {
         piece->actor.world.pos = like->actor.world.pos;
         piece->backPush = like->backPush;
@@ -738,6 +739,7 @@ static s32 BossGanon_Player_UpdateRobe(BossGanon* this, Vec3f* fwd, Vec3f* right
         piece->overrideBaseYaw = BossGanon_Player_OutwardYaw(&piece->overrideRoots[GANON_MANT_NUM_STRANDS / 2]);
         piece->capsules = sGdfSkirtCaps;
         piece->capsuleCount = GDF_SKIRT_CAPSULES;
+        piece->capsuleFirstJoint = 0;
         piece->actor.world.pos = sCape->actor.world.pos;
         piece->backPush = GdfTune("robe.push", 0.0f);
         piece->backSwayMagnitude = sCape->backSwayMagnitude * GdfTune("robe.sway", 0.5f);
@@ -827,6 +829,44 @@ static void BossGanon_Player_RobeRecolor(s32 on) {
         }
     }
     sOn = on;
+}
+
+// The plain cape kept out of his body: his torso, pelvis, arms, hands, legs and feet as capsules, each running from
+// its limb to the next one down (so it follows his pose exactly), thick as his mesh plus the cloth
+// (cape.body_radius scales them all; cape.body_<part> sets a part's radius in model units)
+#define GDF_CAPE_BODY 16
+static GanonMantCapsule sGdfCapeBody[GDF_CAPE_BODY];
+
+static void BossGanon_Player_CapeBody(void) {
+    // limb, the limb it runs to (-1: along its own bone, this far), its radius's key and default (model units)
+    static const struct {
+        s8 limb;
+        s8 to;
+        s16 len;
+        const char* key;
+        s16 radius;
+    } sParts[GDF_CAPE_BODY] = {
+        { 1, -1, 3000, "cape.body_torso", 1150 },   { 18, -1, 1700, "cape.body_pelvis", 1050 },
+        { 3, 4, 0, "cape.body_upper_arm", 700 },    { 4, 5, 0, "cape.body_forearm", 650 },
+        { 5, -1, 1100, "cape.body_hand", 600 },     { 7, 8, 0, "cape.body_upper_arm", 700 },
+        { 8, 9, 0, "cape.body_forearm", 650 },      { 9, -1, 1100, "cape.body_hand", 600 },
+        { 19, 20, 0, "cape.body_thigh", 950 },      { 20, 21, 0, "cape.body_shin", 750 },
+        { 21, -1, 1100, "cape.body_foot", 550 },    { 22, 23, 0, "cape.body_thigh", 950 },
+        { 23, 24, 0, "cape.body_shin", 750 },       { 24, -1, 1100, "cape.body_foot", 550 },
+        { 2, -1, 2300, "cape.body_shoulder", 900 }, { 6, -1, 2300, "cape.body_shoulder", 900 },
+    };
+    f32 all = GdfTune("cape.body_radius", 1.0f);
+    s32 i;
+
+    for (i = 0; i < GDF_CAPE_BODY; i++) {
+        MtxF* m = &sGdfLimbWorld[sParts[i].limb];
+        f32 scale = sqrtf(SQ(m->xx) + SQ(m->yx) + SQ(m->zx));
+
+        sGdfCapeBody[i].a = BossGanon_Player_LimbPoint(sParts[i].limb, 0.0f);
+        sGdfCapeBody[i].b = (sParts[i].to >= 0) ? BossGanon_Player_LimbPoint(sParts[i].to, 0.0f)
+                                                : BossGanon_Player_LimbPoint(sParts[i].limb, sParts[i].len);
+        sGdfCapeBody[i].r = (GdfTune(sParts[i].key, sParts[i].radius) + 150.0f) * scale * all;
+    }
 }
 
 // Each frame (from his draw): his body as capsules, and the cloak on it. The cloak is two layers of three pieces sewn
@@ -942,7 +982,15 @@ static void BossGanon_Player_UpdateCloak(BossGanon* this) {
     if (!cloak) {
         // The plain cape, as it always hung (the Zora Tunic's ice cape twice as long, and broader)
         sCape->rootOverride = false;
-        sCape->capsules = NULL;
+        // ...kept out of his body: a wind from ahead can't blow it through him (BossGanon_Player_CapeBody)
+        if (GdfTune("cape.body", 1.0f) != 0.0f) {
+            BossGanon_Player_CapeBody();
+            sCape->capsules = sGdfCapeBody;
+            sCape->capsuleCount = GDF_CAPE_BODY;
+            sCape->capsuleFirstJoint = (s16)GdfTune("cape.body_from_joint", 2.0f);
+        } else {
+            sCape->capsules = NULL;
+        }
         sCape->linkedCount = 0;
         // (the flame cape as long and broad as the ice cape too: 21 Nov)
         sCape->jointLength = BossGanon_Player_ZoraLook()    ? GdfTune("ice.cape_length", 19.0f)

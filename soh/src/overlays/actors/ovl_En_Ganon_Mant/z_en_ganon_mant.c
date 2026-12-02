@@ -465,7 +465,7 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
 
             // SoH: his body (the player-controlled Ganondorf's cloak): out of every capsule, so his torso and arms
             // carry the cloth instead of passing through it
-            if (this->capsules != NULL) {
+            if ((this->capsules != NULL) && (i >= this->capsuleFirstJoint)) {
                 s16 c;
 
                 for (c = 0; c < this->capsuleCount; c++) {

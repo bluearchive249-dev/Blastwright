@@ -75,6 +75,7 @@ typedef struct EnGanonMant {
     f32 overrideBaseYaw;
     const GanonMantCapsule* capsules;
     s16 capsuleCount;
+    s16 capsuleFirstJoint; // SoH: the capsules hold the cloth out from this joint down (the ones above hang free)
     // SoH: cloths sewn on along this one's last strand, one after another (each one's first strand is the one before's
     // last), simulated and drawn by this one, so they're one piece of fabric
     struct EnGanonMant* linked[GANON_MANT_MAX_LINKED];
