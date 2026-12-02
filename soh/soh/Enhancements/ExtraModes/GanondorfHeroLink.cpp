@@ -36,6 +36,8 @@ void BossGanon_Player_HeroIntroSet(PlayState* play, s32 phase);
 void PlayAsGanondorf_StartLevitating(void);
 void BossGanon_Player_CsStagger(s16 frames);
 void BossGanon_Player_StartLightStun(s16 frames);
+void BossGanon_Player_StartBallShock(s16 frames);
+s32 BossGanon_Player_LightStunned(void);
 s32 PlayAsGanondorf_IsLevitating(void);
 void PlayAsGanondorf_KnockOutOfAir(void);
 void BossGanon_HeroReturnBall(PlayState* play, Actor* ball);
@@ -76,6 +78,7 @@ struct HeroState {
     f32 bigDist = 9999.0f;      // the nearest Big Magic coming at him
     // The classic rules
     s16 stunT = 0;      // frames Ganondorf lies stunned, open to the sword
+    s16 shockT = 0;     // frames Ganondorf hangs shocked by his own light, open to a Light Arrow
     u32 seenFrame = 0;  // the last frame he fought (he's here)
     bool engaged = false;
     s16 strafe = 0;     // his drift along the edge
@@ -234,7 +237,7 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
             if (t == 0) {
                 static const s16 kinds[] = { ARROW_FIRE, ARROW_ICE, ARROW_LIGHT };
                 // (at Ganondorf in the air only the Light Arrow will do)
-                sH.arrow = (Classic() && PlayAsGanondorf_IsLevitating()) ? ARROW_LIGHT
+                sH.arrow = (Classic() && (PlayAsGanondorf_IsLevitating() || (sH.shockT > 0))) ? ARROW_LIGHT
                                                                         : kinds[(s32)Rand_ZeroFloat(2.99f)];
                 hero->itemAction = hero->heldItemAction = PLAYER_IA_BOW_LIGHT;
                 Player_SetModelGroup(hero, PLAYER_MODELGROUP_BOW_SLINGSHOT);
@@ -585,7 +588,21 @@ void LightArrowsReach(PlayState* play) {
             a = nullptr;
             continue;
         }
+        if ((a->params == ARROW_LIGHT) && Classic() &&
+            ((sH.stunT > 0) || BossGanon_Player_LightStunned() ||
+             ((sH.shockT == 0) && (Tune("hero.light_needs_shock", 1.0f, 0, 1) != 0)))) {
+            // Only while he hangs shocked by his own light does a Light Arrow bring him down (and not again while he's
+            // down): otherwise he turns it aside
+            Vec3f at = a->world.pos;
+
+            EffectSsHitMark_SpawnFixedScale(play, 1, &at);
+            Audio_PlayActorSound2(&player->actor, NA_SE_IT_SHIELD_REFLECT_SW);
+            Actor_Kill(a);
+            a = nullptr;
+            continue;
+        }
         if ((a->params == ARROW_LIGHT) && Classic()) {
+            sH.shockT = 0;
             EffectSsHitMark_SpawnFixedScale(play, 3, &chest);
             Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
             StunGanondorf(play, true);
@@ -857,6 +874,13 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     if (sH.stunT > 0) {
         sH.stunT--;
     }
+    // (down with the Light Arrow's light on him: his window lasts until he's up again)
+    if (BossGanon_Player_LightStunned()) {
+        sH.stunT = MAX(sH.stunT, 1);
+    }
+    if (sH.shockT > 0) {
+        sH.shockT--;
+    }
     LightArrowsReach(play);
     if (sH.nayru > 0) {
         sH.nayru--;
@@ -916,6 +940,12 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
             (sH.closeT >= Tune("hero.din_crowded", 75.0f, 0, 2000)) &&
             (Rand_ZeroOne() < GdfTune("hero.din_chance", 0.006f))) {
             StartAct(play, hero, HA_DIN);
+            RunAct(play, hero, input);
+            return;
+        }
+        // Ganondorf hangs shocked by his own light: his chance. The Light Arrow, at once
+        if ((sH.shockT > 0) && Tune("hero.bow", 1.0f, 0, 1)) {
+            StartAct(play, hero, HA_BOW);
             RunAct(play, hero, input);
             return;
         }
@@ -1076,7 +1106,7 @@ extern "C" u8 GdfHero_DinDamage(void) {
 extern "C" s32 GdfHero_GanondorfStunned(void) {
     PlayState* play = gPlayState;
 
-    return (play != nullptr) && ((u32)(play->gameplayFrames - sH.seenFrame) < 3) && (sH.stunT > 0);
+    return (play != nullptr) && ((u32)(play->gameplayFrames - sH.seenFrame) < 3) && ((sH.stunT > 0) || (sH.shockT > 0));
 }
 
 extern "C" s32 GdfHero_ShieldsGanondorf(PlayState* play) {
@@ -1089,10 +1119,20 @@ static void StunGanondorf(PlayState* play, bool light) {
     Player* player = GET_PLAYER(play);
     Vec3f chest = player->actor.world.pos;
 
-    if (!Classic() || (sH.stunT > 0)) {
+    if (!Classic() || (sH.stunT > 0) || BossGanon_Player_LightStunned()) {
         return;
     }
     chest.y += 60.0f;
+    // His own light (a rally lost, his Big Magic returned): as in the game, he hangs there shocked, and only now
+    // can a Light Arrow bring him down
+    if (!light && (Tune("hero.light_needs_shock", 1.0f, 0, 1) != 0)) {
+        if (sH.shockT == 0) {
+            sH.shockT = (s16)Tune("hero.shock_frames", 90.0f, 10, 2000);
+            EffectSsHitMark_SpawnFixedScale(play, 3, &chest);
+            BossGanon_Player_StartBallShock(sH.shockT);
+        }
+        return;
+    }
     EffectSsHitMark_SpawnFixedScale(play, 3, &chest);
     PlayAsGanondorf_KnockOutOfAir();
     if (light && (Tune("hero.light_show", 1.0f, 0, 1) != 0)) {

@@ -16830,6 +16830,84 @@ s32 BossGanon_Player_LightStunned(void) {
     return (sPlayerGanondorf != NULL) && (sPlayerGanondorf->actionFunc == BossGanon_Player_LightStun);
 }
 
+// ---- Struck by his own light (a rally lost, his Big Magic returned) ----
+// As the game's Ganondorf: shocked where he hangs in the air, open to the Hero's Light Arrow for a moment; if none
+// comes he shakes it off (BossGanon_HitByLightBall, his way)
+static s16 sGdfBallShockT = 0;
+static u8 sGdfBallShockNew = false;
+void BossGanon_Player_BallShock(BossGanon* this, PlayState* play);
+
+void BossGanon_Player_StartBallShock(s16 frames) {
+    sGdfBallShockT = frames;
+    sGdfBallShockNew = true;
+}
+
+static void BossGanon_Player_SetupBallShock(BossGanon* this, PlayState* play) {
+    s16 i;
+
+    BossGanon_SetAnimationObject(this, play, OBJECT_GANON_ANIME1);
+    BossGanon_Player_CancelMagic(this);
+    this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfBigMagicHitAnim);
+    Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfBigMagicHitAnim, 0.0f);
+    sCape->attachRightArmTimer = sCape->attachLeftArmTimer = 0;
+    for (i = 1; i < 15; i++) {
+        this->unk_4E4[i] = D_808E4C58[i];
+    }
+    this->unk_2E6 = 80;
+    this->unk_2E8 = 0;
+    this->unk_1A6 = 15;
+    this->unk_508 = 6.0f;
+    this->unk_1C2 = 0;
+    this->actionFunc = BossGanon_Player_BallShock;
+    BossGanon_Player_Say(&this->actor, NA_SE_EN_GANON_DAMAGE1);
+}
+
+void BossGanon_Player_BallShock(BossGanon* this, PlayState* play) {
+    Player* player = GET_PLAYER(play);
+    s16 i;
+
+    SkelAnime_Update(&this->skelAnime);
+    player->linearVelocity = 0.0f; // (held where he hangs)
+    if (sGdfBallShockT > 0) {
+        sGdfBallShockT--;
+    }
+    if (this->unk_1C2 == 0) {
+        BossGanonEff_SpawnShock(play, 1500.0f, GDF_SHOCK_DORF_YELLOW);
+        if (Animation_OnFrame(&this->skelAnime, this->fwork[GDF_FWORK_1])) {
+            this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfLightArrowWaitAnim);
+            Animation_MorphToLoop(&this->skelAnime, &gGanondorfLightArrowWaitAnim, 0.0f);
+            this->unk_1C2 = 1;
+        }
+    } else if (this->unk_1C2 == 1) {
+        BossGanonEff_SpawnShock(play, 1000.0f, GDF_SHOCK_DORF_YELLOW);
+        if (sGdfBallShockT <= 0) {
+            this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfGetUp3Anim);
+            Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfGetUp3Anim, 0.0f);
+            this->unk_1C2 = 2;
+            SkelAnime_Update(&this->skelAnime);
+            sCape->attachShouldersTimer = 18.0f;
+            Audio_PlayActorSound2(&this->actor, NA_SE_EV_GANON_MANTLE);
+            BossGanon_Player_Say(&this->actor, NA_SE_EN_GANON_RESTORE);
+        }
+    } else {
+        if (Animation_OnFrame(&this->skelAnime, 7.0f)) {
+            for (i = 0; i < 100; i++) {
+                Vec3f vel = { Rand_CenteredFloat(25.0f), Rand_CenteredFloat(25.0f), Rand_CenteredFloat(25.0f) };
+
+                BossGanonEff_SpawnSparkle(play, &this->unk_1FC, &vel, &sZeroVec, Rand_ZeroFloat(200.0f) + 500.0f,
+                                          0x14);
+            }
+            Audio_PlayActorSound2(&this->actor, NA_SE_PL_WALK_WATER2);
+        }
+        if (Animation_OnFrame(&this->skelAnime, this->fwork[GDF_FWORK_1])) {
+            this->unk_508 = 0.0f;
+            BossGanon_Player_SetupFloat(this, play);
+        }
+    }
+    // (a slow bob where he hangs)
+    this->actor.world.pos.y += Math_SinS(this->unk_1A2 * 1500) * 2.0f;
+}
+
 static void BossGanon_Player_SetupLightStun(BossGanon* this, PlayState* play) {
     s16 i;
 
@@ -17181,9 +17259,16 @@ static void BossGanon_Player_Update_Impl(Actor* thisx, PlayState* play) {
         }
     } else if (sGdfLightStunNew) {
         sGdfLightStunNew = false;
+        sGdfBallShockNew = false;
         BossGanon_Player_SetupLightStun(this, play);
+    } else if (sGdfBallShockNew) {
+        sGdfBallShockNew = false;
+        if (this->actionFunc != BossGanon_Player_LightStun) {
+            BossGanon_Player_SetupBallShock(this, play);
+        }
     } else if ((player->invincibilityTimer > 0) && (this->playerPrevInvincibilityTimer <= 0) &&
-               (this->actionFunc != BossGanon_Player_Downed) && (this->actionFunc != BossGanon_Player_LightStun)) {
+               (this->actionFunc != BossGanon_Player_Downed) && (this->actionFunc != BossGanon_Player_LightStun) &&
+               (this->actionFunc != BossGanon_Player_BallShock)) {
         BossGanon_Player_SetupHurt(this, play);
     }
 
