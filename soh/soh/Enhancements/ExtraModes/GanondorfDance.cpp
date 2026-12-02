@@ -337,6 +337,20 @@ extern "C" int32_t GanondorfBossMusic_Keep(const char* name) {
     return true;
 }
 
+// Loaded ahead (no gap when it's first wanted)
+extern "C" void GanondorfBossMusic_Preload(const char* name) {
+    BeginBossLoad(name);
+}
+
+// Seconds into it as heard, from the top of its intro (-1 while it isn't playing)
+extern "C" float GanondorfBossMusic_Time(void) {
+    if ((sBossState != 2) || !sBossOn) {
+        return -1.0f;
+    }
+    uint32_t pos = sBossPos;
+    return (float)(sBossInIntro ? pos : (sBossIntro.size() / 2 + pos)) / (float)GDF_DANCE_RATE;
+}
+
 static void MixBoss(int16_t* samples, uint32_t frames) {
     float fade = sBossFade;
     bool on = sBossOn;

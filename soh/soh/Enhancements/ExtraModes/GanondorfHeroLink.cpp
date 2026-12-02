@@ -9,7 +9,10 @@
 //  - Din's Fire when Ganondorf crowds him, Nayru's Love when he's hurt (nothing gets through it while it lasts)
 //  - potions (red: half his health back) and a fairy that brings him back once
 //  - his hearts, and double defence (every hit on him halved)
-// Beaten, he falls and stays down (the ending with the roles swapped comes next). Every number is tunable (hero.*).
+// Beaten at the top of the tower, he isn't done: phase 2's turn (the Game Over screen, his, cracking into light; the
+// six Sages' medallions taken into him; the Legendary Hero rising in white; the tower giving way) carries the fight to
+// the Light arena. Beaten there, he falls and stays down, and the game ends as after Ganon. Every number is tunable
+// (hero.*).
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/frame_interpolation.h"
 #include "soh/ShipInit.hpp"
@@ -50,6 +53,9 @@ s32 BossGanon_Player_LightStunned(void);
 s32 PlayAsGanondorf_IsLevitating(void);
 void PlayAsGanondorf_KnockOutOfAir(void);
 void BossGanon_HeroReturnBall(PlayState* play, Actor* ball);
+int16_t OTRGetRectDimensionFromLeftEdge(float v);
+int16_t OTRGetRectDimensionFromRightEdge(float v);
+#include "textures/icon_item_gameover_static/icon_item_gameover_static.h"
 }
 
 static void StunGanondorf(PlayState* play, bool light);
@@ -113,6 +119,35 @@ struct HeroState {
     f32 fallVel = 0.0f;
 };
 HeroState sH;
+
+// ---- Phase 2's turn: from his Game Over to the Light arena, in time with the author's intro track ----
+// (seconds from the light breaking through, "0": the music's first beat; the fight starts as its loop does, at 22)
+#define TURN_PRE 50 // frames of Game Over before the light (2.5 s)
+struct Turn {
+    bool on = false;
+    s32 f = 0;          // frames since it began
+    f32 sec = -99.0f;   // where it is (the music's own time once it plays)
+    s16 cam = 0;
+    s16 medal = -1;     // the last medallion taken in
+    bool woke = false, stood = false, changed = false, entered = false, arrived = false, title = false;
+    bool held = false;  // Ganondorf held, in the arena, till the fight
+    f32 arriveSec = 0.0f;
+    f32 floorY = 0.0f;
+    s16 flash = 0;      // frames of a white flash
+    s16 quake = -1;
+    u16 shimmer = 0;
+};
+Turn sTurn;
+bool sLightHero = false; // the Hero is the Legendary Hero: phase 2
+
+// The six Sages' medallions, in the order he takes them in, and their colours
+const s16 sMedalGid[6] = { GID_MEDALLION_LIGHT, GID_MEDALLION_FOREST, GID_MEDALLION_FIRE,
+                           GID_MEDALLION_WATER, GID_MEDALLION_SHADOW, GID_MEDALLION_SPIRIT };
+const Color_RGB8 sMedalColor[6] = { { 255, 255, 150 }, { 60, 255, 60 },  { 255, 80, 30 },
+                                    { 60, 120, 255 },  { 180, 60, 255 }, { 255, 150, 40 } };
+#define MEDAL_START 3.0f  // the first one
+#define MEDAL_EVERY 1.8f  // one after another
+#define MEDAL_FALL 1.3f   // from above him into his chest
 
 #define ANIM(name) ((LinkAnimationHeader*)(void*)(name))
 
@@ -1110,10 +1145,10 @@ void EndIntro(PlayState* play) {
     sIntro.active = false;
 }
 
-void ShowTitleCard(PlayState* play) {
+void ShowTitleCard(PlayState* play, bool legendary = false) {
     TitleCardContext* tc = &play->actorCtx.titleCtx;
 
-    tc->texture = sGdfHeroTitleTex;
+    tc->texture = legendary ? sGdfHeroTitle2Tex : sGdfHeroTitleTex;
     tc->isBossCard = true;
     tc->hasTranslation = false;
     tc->x = 160;
@@ -1123,6 +1158,326 @@ void ShowTitleCard(PlayState* play) {
     tc->durationTimer = 80;
     tc->delayTimer = 0;
 }
+
+// ---- Phase 2's turn ----
+bool Phase2Due(PlayState* play) {
+    return (play->sceneNum == SCENE_GANONDORF_BOSS) && !GdfArena_Active() && (Tune("hero.phase2", 1.0f, 0, 1) != 0);
+}
+
+f32 Smooth(f32 k) {
+    k = CLAMP(k, 0.0f, 1.0f);
+    return k * k * (3.0f - 2.0f * k);
+}
+
+void BeginTurn(PlayState* play, Player* hero) {
+    sTurn = Turn();
+    sTurn.on = true;
+    sTurn.floorY = hero->actor.world.pos.y;
+    Player_SetCsAction(play, nullptr, 8); // (Ganondorf held for it)
+    // His Game Over: the game's own Game Over music, the screen going dark
+    Audio_QueueSeqCmd(SEQ_PLAYER_BGM_MAIN << 24 | NA_BGM_GAME_OVER);
+    GanondorfBossMusic_Preload("phase2");
+}
+
+// Each frame, wherever it is (the tower, then the arena): its clock, the music, the HUD hidden, the move to the
+// arena, and the fight's start
+void TurnUpdate(PlayState* play) {
+    if (!sTurn.on) {
+        return;
+    }
+    sTurn.f++;
+    sTurn.shimmer += 2;
+    if (sTurn.flash > 0) {
+        sTurn.flash--;
+    }
+    f32 prev = sTurn.sec;
+    f32 sec = (f32)(sTurn.f - TURN_PRE) / 20.0f;
+    if (sTurn.f >= TURN_PRE) {
+        GanondorfBossMusic_Keep("phase2");
+        f32 music = GanondorfBossMusic_Time();
+        if (music >= 0.0f) {
+            sec = music; // (in time with the track itself)
+        }
+    }
+    sTurn.sec = MAX(sTurn.sec, sec);
+    sec = sTurn.sec;
+    Interface_ChangeHudVisibilityMode(HUD_VISIBILITY_NOTHING);
+
+    if (play->sceneNum == SCENE_GANONDORF_BOSS) {
+        // 0-3: his Game Over cracks, and the light bursts through
+        for (f32 at : { 0.0f, 0.8f, 1.5f }) {
+            if ((prev < at) && (sec >= at)) {
+                Sfx_PlaySfxCentered(NA_SE_EV_ICE_BROKEN);
+            }
+        }
+        if ((prev < 2.0f) && (sec >= 2.0f)) {
+            Sfx_PlaySfxCentered(NA_SE_IT_EXPLOSION_LIGHT);
+        }
+        // 17-20: the tower gives way
+        if ((sec >= 17.0f) && (sTurn.quake < 0) && (sTurn.cam != 0)) {
+            sTurn.quake = Quake_Add(Play_GetCamera(play, sTurn.cam), 3);
+            Quake_SetSpeed(sTurn.quake, 22000);
+            Quake_SetQuakeValues(sTurn.quake, 7, 0, 0, 0);
+            Quake_SetCountdown(sTurn.quake, 80);
+        }
+        if ((sec >= 17.0f) && (sec < 20.0f) && ((sTurn.f % 12) == 0)) {
+            Sfx_PlaySfxCentered((sTurn.f % 24) ? NA_SE_EV_TOWER_PARTS_BROKEN : NA_SE_EV_EARTHQUAKE);
+        }
+        // 20: the Light arena
+        // (its fade under the white, so he's there for the title at 20.6)
+        if ((sec >= 19.5f) && !sTurn.entered && (play->transitionTrigger == TRANS_TRIGGER_OFF)) {
+            sTurn.entered = true;
+            GdfArena_Enter(play, true);
+        }
+        return;
+    }
+    if ((play->sceneNum != SCENE_SASATEST) || !GdfArena_Active()) {
+        sTurn.on = false; // (somewhere else: over)
+        return;
+    }
+    if (!sTurn.arrived) {
+        sTurn.arrived = true;
+        sTurn.arriveSec = sec;
+    }
+    Player* player = GET_PLAYER(play);
+    if (!sTurn.held && (play->transitionMode == TRANS_MODE_OFF)) {
+        sTurn.held = true;
+        Player_SetCsAction(play, nullptr, 8);
+    }
+    // "Legendary Hero / LINK"
+    if (!sTurn.title && (sec >= MAX(20.6f, sTurn.arriveSec + 0.4f))) {
+        sTurn.title = true;
+        ShowTitleCard(play, true);
+    }
+    // 22: the loop strikes up, and the fight is on
+    if (sec >= GdfTune("hero.phase2_fight_at", 22.0f)) {
+        sTurn.on = false;
+        if (sTurn.held) {
+            Player_SetCsAction(play, nullptr, 7);
+        }
+        Interface_ChangeHudVisibilityMode(HUD_VISIBILITY_ALL);
+        StartFight();
+    }
+    (void)player;
+}
+
+// The Hero through it, from his fallen state each frame (the tower)
+void TurnHero(PlayState* play, Player* hero) {
+    f32 sec = sTurn.sec;
+    Vec3f chest = hero->actor.world.pos;
+
+    chest.y += sTurn.stood ? 50.0f : 15.0f;
+    // 3-14: the medallions, one by one into him, a twitch at each
+    if ((sec >= MEDAL_START) && (sTurn.medal < 5)) {
+        s32 i = sTurn.medal + 1;
+        if (sec >= MEDAL_START + MEDAL_EVERY * (f32)i + MEDAL_FALL) {
+            const Color_RGB8& c = sMedalColor[i];
+
+            sTurn.medal = (s16)i;
+            sTurn.flash = 5;
+            Anim(play, hero, gPlayerAnim_link_normal_front_downB, false, -2.0f);
+            Audio_PlayActorSound2(&hero->actor, (i % 2) ? NA_SE_VO_LI_DAMAGE_S : NA_SE_VO_LI_FREEZE);
+            Sfx_PlaySfxCentered(NA_SE_EV_LIGHT_GATHER);
+            Sparkles(play, &chest, 20, c.r, c.g, c.b);
+        }
+    }
+    if ((sec >= MEDAL_START) && (sec < 14.0f)) {
+        hero->actor.shape.rot.z = ((sTurn.f % 3) == 0) ? (s16)Rand_CenteredFloat(900.0f) : hero->actor.shape.rot.z;
+        if ((sTurn.medal >= 0) && ((sTurn.f % 4) == 0)) {
+            const Color_RGB8& c = sMedalColor[sTurn.medal];
+            Sparkles(play, &chest, 1, c.r, c.g, c.b);
+        }
+    } else {
+        hero->actor.shape.rot.z = 0;
+    }
+    // 14-17: he rises, the Legendary Hero
+    if ((sec >= 14.0f) && !sTurn.woke) {
+        sTurn.woke = true;
+        Anim(play, hero, gPlayerAnim_link_normal_front_down_wake, false, -4.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_HANG);
+    }
+    if ((sec >= 14.9f) && !sTurn.stood) {
+        sTurn.stood = true;
+        Anim(play, hero, gPlayerAnim_link_fighter_wait_long, true, -8.0f);
+    }
+    if (sec >= 14.9f) {
+        hero->actor.gravity = 0.0f;
+        hero->actor.velocity.y = 0.0f;
+        hero->actor.world.pos.y = sTurn.floorY + GdfTune("hero.phase2_rise", 70.0f) * Smooth((sec - 14.9f) / 1.6f);
+        hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->actor.yawTowardsPlayer;
+    }
+    if ((sec >= 15.6f) && !sTurn.changed) {
+        sTurn.changed = true;
+        sLightHero = true;
+        sTurn.flash = 14;
+        hero->actor.colChkInfo.health = (u8)Tune("hero.phase2_health", 64.0f, 1, 255);
+        Sfx_PlaySfxCentered(NA_SE_EV_TRIFORCE_FLASH);
+        Sfx_PlaySfxCentered(NA_SE_SY_HP_RECOVER);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+        Sparkles(play, &chest, 40, 255, 255, 200);
+    }
+    if (sTurn.changed && ((sTurn.f % 2) == 0)) {
+        Sparkles(play, &chest, 1, 255, 240, 170);
+    }
+
+    // The camera: round him, low, slowly
+    if ((sTurn.cam == 0) && (sec >= -1.0f)) {
+        sTurn.cam = Play_CreateSubCamera(play);
+        if (sTurn.cam != 0) {
+            Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_WAIT);
+            Play_ChangeCameraStatus(play, sTurn.cam, CAM_STAT_ACTIVE);
+        }
+    }
+    if (sTurn.cam != 0) {
+        f32 a = (f32)((hero->actor.shape.rot.y + 0x6000) * (M_PI / 0x8000)) + MAX(sec, 0.0f) * 0.12f;
+        f32 dist = sTurn.stood ? 260.0f : 200.0f - CLAMP(sec - MEDAL_START, 0.0f, 11.0f) * 6.0f;
+        Vec3f at = chest;
+        Vec3f eye = { at.x + sinf(a) * dist, at.y + (sTurn.stood ? 30.0f : 70.0f), at.z + cosf(a) * dist };
+
+        Play_CameraSetAtEye(play, sTurn.cam, &at, &eye);
+        Play_CameraSetFov(play, sTurn.cam, 60.0f);
+    }
+}
+
+// The medallions, falling into him (drawn with him)
+void DrawMedallions(PlayState* play, Player* hero) {
+    if (!sTurn.on || (play->sceneNum != SCENE_GANONDORF_BOSS)) {
+        return;
+    }
+    for (s32 i = sTurn.medal + 1; i < 6; i++) {
+        f32 start = MEDAL_START + MEDAL_EVERY * (f32)i;
+        if (sTurn.sec < start) {
+            break;
+        }
+        f32 k = Smooth((sTurn.sec - start) / MEDAL_FALL);
+        f32 a = (f32)i * (2.0f * (f32)M_PI / 6.0f) + sTurn.sec * 2.0f;
+        f32 r = 110.0f * (1.0f - k);
+
+        Matrix_Push();
+        Matrix_Translate(hero->actor.world.pos.x + sinf(a) * r, hero->actor.world.pos.y + 15.0f + 150.0f * (1.0f - k),
+                         hero->actor.world.pos.z + cosf(a) * r, MTXMODE_NEW);
+        Matrix_RotateY(sTurn.sec * 4.0f, MTXMODE_APPLY);
+        Matrix_Scale(0.5f * (1.0f - 0.6f * k), 0.5f * (1.0f - 0.6f * k), 0.5f * (1.0f - 0.6f * k), MTXMODE_APPLY);
+        GetItem_Draw(play, sMedalGid[i]);
+        Matrix_Pop();
+    }
+}
+
+} // namespace (the draw macros below can't be inside it)
+
+// The screen: his Game Over going dark, cracking, the light breaking through; the white flashes; the white the tower
+// goes to, and the arena coming out of it
+static void FillRect(Gfx** gfx, s32 x0, s32 y0, s32 x1, s32 y1, u8 r, u8 g, u8 b, u8 a) {
+    if ((x1 <= x0) || (y1 <= y0) || (a == 0)) {
+        return;
+    }
+    gDPPipeSync((*gfx)++);
+    gDPSetPrimColor((*gfx)++, 0, 0, r, g, b, a);
+    gDPFillRectangle((*gfx)++, x0, y0, x1, y1);
+}
+
+static void DrawTurnOverlay() {
+    PlayState* play = gPlayState;
+
+    if (!sTurn.on || (play == nullptr)) {
+        return;
+    }
+    f32 sec = sTurn.sec;
+    bool tower = play->sceneNum == SCENE_GANONDORF_BOSS;
+    s32 L = OTRGetRectDimensionFromLeftEdge(0.0f);
+    s32 R = OTRGetRectDimensionFromRightEdge((f32)SCREEN_WIDTH);
+    f32 black = !tower ? 0.0f : (sec < 0.0f) ? Smooth((sec + 2.5f) / 1.5f) : (sec < 2.6f) ? 1.0f : 0.0f;
+    f32 text = !tower ? 0.0f : (sec < 0.0f) ? Smooth((sec + 1.5f) / 1.0f) : Smooth(1.0f - sec / 2.2f);
+    // the crack's half width (pixels): a hairline that splits, then bursts open
+    f32 crack = (sec < 0.0f) ? 0.0f : (sec < 2.0f) ? 1.0f + sec * 6.0f : 13.0f + (sec - 2.0f) * 420.0f;
+    f32 white = 0.0f;
+
+    if (tower) {
+        if ((sec >= 2.6f) && (sec < 3.4f)) {
+            white = 1.0f - Smooth((sec - 2.6f) / 0.8f);
+        }
+        if (sec >= 18.5f) {
+            white = Smooth((sec - 18.5f) / 1.5f);
+        }
+    } else if (sTurn.arrived) {
+        white = 1.0f - Smooth((sec - sTurn.arriveSec) / 0.6f);
+    }
+    white = MAX(white, (f32)sTurn.flash / 14.0f * 0.8f);
+
+    OPEN_DISPS(play->state.gfxCtx);
+    if (black > 0.0f) {
+        u8 a = (u8)(black * 255.0f);
+        s32 shake = ((sec >= 0.0f) && (sec < 2.6f)) ? (s32)Rand_CenteredFloat(4.0f) : 0;
+
+        OVERLAY_DISP = Gfx_SetupDL_57(OVERLAY_DISP);
+        gDPSetAlphaDither(OVERLAY_DISP++, G_AD_DISABLE);
+        gDPSetColorDither(OVERLAY_DISP++, G_CD_DISABLE);
+        for (s32 y = 0; y < SCREEN_HEIGHT; y += 4) {
+            // (a jagged line down the screen, the same each frame)
+            f32 cx = 160.0f + 22.0f * sinf((f32)y * 0.031f) + 9.0f * sinf((f32)y * 0.17f + 1.3f) + (((y / 12) % 2) ? 5.0f : -5.0f) +
+                     (f32)shake;
+            s32 x0 = (s32)(cx - crack), x1 = (s32)(cx + crack);
+            FillRect(&OVERLAY_DISP, L, y, MAX(x0, L), y + 4, 0, 0, 0, a);
+            FillRect(&OVERLAY_DISP, MIN(x1, R), y, R, y + 4, 0, 0, 0, a);
+        }
+        // "GAME OVER", as the game draws it (its own letters, shimmering)
+        if (text > 0.0f) {
+            s32 tx = 64 + shake, ty = 98;
+
+            Gfx_SetupDL_39Overlay(play->state.gfxCtx);
+            gDPSetCycleType(OVERLAY_DISP++, G_CYC_2CYCLE);
+            gDPSetRenderMode(OVERLAY_DISP++, G_RM_PASS, G_RM_XLU_SURF2);
+            gDPSetCombineLERP(OVERLAY_DISP++, TEXEL1, TEXEL0, PRIM_LOD_FRAC, TEXEL0, 0, 0, 0, TEXEL0, PRIMITIVE,
+                              ENVIRONMENT, COMBINED, ENVIRONMENT, COMBINED, 0, PRIMITIVE, 0);
+            gDPSetPrimColor(OVERLAY_DISP++, 0, 80, 0, 0, 0, (u8)(text * 255.0f));
+            gDPSetEnvColor(OVERLAY_DISP++, 255, 0, 0, 255);
+            gDPLoadMultiBlock(OVERLAY_DISP++, gGameOverP1Tex, 0, 0, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0,
+                              G_TX_WRAP | G_TX_NOMIRROR, G_TX_WRAP | G_TX_NOMIRROR, G_TX_NOMASK, G_TX_NOMASK,
+                              G_TX_NOLOD, G_TX_NOLOD);
+            gDPLoadMultiBlock(OVERLAY_DISP++, gGameOverMaskTex, 256, 1, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0,
+                              G_TX_WRAP | G_TX_NOMIRROR, G_TX_WRAP | G_TX_NOMIRROR, G_TX_NOMASK, 5, G_TX_NOLOD,
+                              G_TX_NOLOD);
+            gDPSetTileSize(OVERLAY_DISP++, 1, 0, (u16)(-sTurn.shimmer) & 0x7F, 252, ((u16)(-sTurn.shimmer) & 0x7F) + 0x7C);
+            gSPTextureRectangle(OVERLAY_DISP++, tx << 2, ty << 2, (tx + 64) << 2, (ty + 32) << 2, G_TX_RENDERTILE, 0,
+                                0, 1 << 10, 1 << 10);
+            gDPLoadMultiBlock(OVERLAY_DISP++, gGameOverP2Tex, 0, 0, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0,
+                              G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK,
+                              G_TX_NOLOD, G_TX_NOLOD);
+            gSPTextureRectangle(OVERLAY_DISP++, (tx + 64) << 2, ty << 2, (tx + 128) << 2, (ty + 32) << 2,
+                                G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
+            gDPLoadMultiBlock(OVERLAY_DISP++, gGameOverP3Tex, 0, 0, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0,
+                              G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK,
+                              G_TX_NOLOD, G_TX_NOLOD);
+            gSPTextureRectangle(OVERLAY_DISP++, (tx + 128) << 2, ty << 2, (tx + 192) << 2, (ty + 32) << 2,
+                                G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
+        }
+        // The light, through the crack (over the letters: it splits them)
+        if (sec >= 0.0f) {
+            OVERLAY_DISP = Gfx_SetupDL_57(OVERLAY_DISP);
+            for (s32 y = 0; y < SCREEN_HEIGHT; y += 4) {
+                f32 cx = 160.0f + 22.0f * sinf((f32)y * 0.031f) + 9.0f * sinf((f32)y * 0.17f + 1.3f) +
+                         (((y / 12) % 2) ? 5.0f : -5.0f) + (f32)shake;
+                FillRect(&OVERLAY_DISP, MAX((s32)(cx - crack), L), y, MIN((s32)(cx + crack), R), y + 4, 255, 255, 235,
+                         a);
+            }
+        }
+    }
+    if (white > 0.0f) {
+        OVERLAY_DISP = Gfx_SetupDL_57(OVERLAY_DISP);
+        FillRect(&OVERLAY_DISP, L, 0, R, SCREEN_HEIGHT, 255, 255, 255, (u8)(MIN(white, 1.0f) * 255.0f));
+    }
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
+// The Legendary Hero's white tunic, set as the game sets a tunic's colour
+static void SetLightTunic(PlayState* play) {
+    OPEN_DISPS(play->state.gfxCtx);
+    gDPSetEnvColor(POLY_OPA_DISP++, (u8)GdfTuneAt("hero.phase2_tunic", 0, 235.0f),
+                   (u8)GdfTuneAt("hero.phase2_tunic", 1, 238.0f), (u8)GdfTuneAt("hero.phase2_tunic", 2, 250.0f), 0);
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
+namespace {
 
 // A frame of it, from the Hero's update (true while it runs: he's the scene's, not the fight's)
 bool IntroFrame(PlayState* play, Player* hero, Input* input) {
@@ -1255,6 +1610,9 @@ void SpawnPendingHero() {
                                   0, 0, 0, GDF_HERO_PARAMS);
         if (hero != nullptr) {
             sIntro.finished = true;
+            if (!sTurn.on) {
+                ShowTitleCard(play, true); // (straight here, from Malon's menu: no turn, just his card)
+            }
         }
         return;
     }
@@ -1269,6 +1627,15 @@ void SpawnPendingHero() {
 
 void RegisterHeroLink() {
     REGISTER_VB_SHOULD(VB_SPAWN_ACTOR_ENTRY, { OnSpawnEntry(should, args); });
+    // The Legendary Hero's tunic: white
+    REGISTER_VB_SHOULD(VB_APPLY_TUNIC_COLOR, {
+        Actor* actor = va_arg(args, Actor*);
+        if (sLightHero && *should && GdfHero_Is(actor) && (gPlayState != nullptr)) {
+            SetLightTunic(gPlayState);
+            *should = false;
+        }
+    });
+    GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayDrawEnd>([]() { DrawTurnOverlay(); });
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnSceneInit>([](int16_t scene) {
         ResetState();
         sFightStarted = false;
@@ -1280,9 +1647,18 @@ void RegisterHeroLink() {
             sArenaHero = false;
         }
         sIntro = HeroIntro(); // (its camera went with the old scene)
+        sTurn.cam = 0;
+        sTurn.quake = -1;
+        if ((scene != SCENE_GANONDORF_BOSS) && (scene != SCENE_SASATEST)) {
+            sTurn = Turn();
+            sLightHero = false;
+        }
     });
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerUpdate>([]() {
         SpawnPendingHero();
+        if (gPlayState != nullptr) {
+            TurnUpdate(gPlayState);
+        }
         // (the intro can't outlive him: if he's gone, or it runs far too long, it ends and the fight is on)
         static s32 sIntroFrames = 0;
         PlayState* play = gPlayState;
@@ -1309,6 +1685,7 @@ void GdfHero_ArenaArrival(s32 withHero) {
     if (withHero) {
         sPendingScene = SCENE_SASATEST;
         sArenaHero = true;
+        sLightHero = true; // (the arena is phase 2's: the Legendary Hero)
     }
 }
 
@@ -1318,7 +1695,7 @@ extern "C" s32 GdfHero_Is(Actor* actor) {
 
 extern "C" void GdfHero_Init(Player* hero, PlayState* play) {
     ResetState();
-    sH.maxHealth = (u8)Tune("hero.health", 48.0f, 1, 255);
+    sH.maxHealth = sLightHero ? (u8)Tune("hero.phase2_health", 64.0f, 1, 255) : (u8)Tune("hero.health", 48.0f, 1, 255);
     sH.potions = (s8)Tune("hero.potions", 2.0f, 0, 9);
     sH.fairy = Tune("hero.fairy", 1.0f, 0, 1) != 0;
     hero->currentShield = PLAYER_SHIELD_MIRROR;
@@ -1340,6 +1717,9 @@ extern "C" s32 GdfHero_Recovered(Player* hero) {
 }
 
 extern "C" s32 GdfHero_Engages(Player* hero, PlayState* play) {
+    if (sTurn.on) {
+        return false; // (phase 2's turn still on: he waits for the music)
+    }
     // (straight from his intro: the fight is on, wherever he stands)
     if (!sIntro.finished && (hero->actor.xzDistToPlayer > GdfTune("hero.notice_range", 520.0f))) {
         return false;
@@ -1371,6 +1751,23 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     }
     if (IntroFrame(play, hero, input)) {
         return;
+    }
+    // Phase 2's turn, in the arena: he stands, facing Ganondorf, in his light, till the fight
+    if (sTurn.on && (sH.fallenT == 0)) {
+        input->cur.button = input->press.button = input->rel.button = 0;
+        input->cur.stick_x = input->cur.stick_y = 0;
+        hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = hero->actor.yawTowardsPlayer;
+        if ((play->gameplayFrames % 2) == 0) {
+            Vec3f at = hero->actor.world.pos;
+            at.y += 50.0f;
+            Sparkles(play, &at, 1, 255, 240, 170);
+        }
+        return;
+    }
+    if (sLightHero && (sH.fallenT == 0) && ((play->gameplayFrames % 5) == 0)) {
+        Vec3f at = hero->actor.world.pos;
+        at.y += 40.0f;
+        Sparkles(play, &at, 1, 255, 240, 170); // (his light about him)
     }
     sH.closeT = (hero->actor.xzDistToPlayer < 150.0f) ? (s16)MIN(sH.closeT + 1, 3000) : 0;
     sH.engaged = attacking && (sH.fallenT == 0);
@@ -1608,6 +2005,7 @@ extern "C" s32 GdfHero_TakeHit(Player* hero, PlayState* play) {
 
 extern "C" s32 GdfHero_Fallen(Player* hero, PlayState* play) {
     s16 t = ++sH.fallenT;
+    bool turn = Phase2Due(play); // (beaten in the tower: phase 2's turn, not the end)
 
     if (sH.act != HA_NONE) {
         sH.act = HA_NONE;
@@ -1617,8 +2015,11 @@ extern "C" s32 GdfHero_Fallen(Player* hero, PlayState* play) {
     hero->meleeWeaponQuads[1].base.atFlags &= ~AT_ON;
     hero->shieldQuad.base.atFlags &= ~AT_ON;
     hero->cylinder.base.acFlags &= ~AC_ON;
-    if (t == 1) {
+    if ((t == 1) && !turn) {
         GameInteractor_ExecuteOnEnemyDefeat(&hero->actor);
+    }
+    if ((t == 1) && turn) {
+        GanondorfBossMusic_Preload("phase2");
     }
     if (t == 26) {
         Anim(play, hero, gPlayerAnim_link_normal_front_downA, false, -4.0f);
@@ -1631,6 +2032,18 @@ extern "C" s32 GdfHero_Fallen(Player* hero, PlayState* play) {
     }
     if (t == 50) {
         Audio_PlayActorSound2(&GET_PLAYER(play)->actor, NA_SE_EN_GANON_LAUGH);
+    }
+    if (turn) {
+        if ((t == 60) && !sTurn.on) {
+            BeginTurn(play, hero);
+        }
+        if (sTurn.on) {
+            TurnHero(play, hero);
+        }
+        if (t > 30000) {
+            sH.fallenT = 100;
+        }
+        return true;
     }
     if (t == 70) {
         Audio_QueueSeqCmd(SEQ_PLAYER_BGM_MAIN << 24 | NA_BGM_BOSS_CLEAR);
@@ -1731,6 +2144,11 @@ extern "C" void GdfHero_Draw(Player* hero, PlayState* play) {
         POLY_OPA_DISP = Gfx_SetFog2(POLY_OPA_DISP, 70, 130, 255, 0, 0,
                                     4300 - (s32)(Math_CosS((s16)(play->gameplayFrames * 0x600)) * 900.0f));
         fog = true;
+    } else if (sLightHero) {
+        // The Legendary Hero: the Light Arrow's gold about him, breathing
+        POLY_OPA_DISP = Gfx_SetFog2(POLY_OPA_DISP, 255, 235, 150, 0, 0,
+                                    4600 - (s32)(Math_CosS((s16)(play->gameplayFrames * 0x400)) * 500.0f));
+        fog = true;
     }
     func_8002EBCC(&hero->actor, play, 0);
     func_8002ED80(&hero->actor, play, 0);
@@ -1747,6 +2165,7 @@ extern "C" void GdfHero_Draw(Player* hero, PlayState* play) {
     }
     CLOSE_DISPS(play->state.gfxCtx);
     GdfHero_DrawArts(hero, play);
+    DrawMedallions(play, hero);
 }
 
 extern "C" s32 GdfHero_OwnsMagic(Actor* magicParent) {

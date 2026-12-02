@@ -24,6 +24,8 @@ void GanondorfStrut_Strutting(void);
 // silenced under it); once the calls stop it fades out and the game's music comes back. False while there's none
 // (no such files: the game's own music stays)
 int32_t GanondorfBossMusic_Keep(const char* name);
+void GanondorfBossMusic_Preload(const char* name); // its files read ahead, so it starts the moment it's first kept
+float GanondorfBossMusic_Time(void);               // seconds into it as heard (from its intro's top), -1 when not playing
 // The audio thread: the song added into the game's mix (32 kHz stereo)
 void GanondorfDance_Mix(int16_t* samples, uint32_t frames);
 
