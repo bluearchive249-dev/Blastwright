@@ -682,8 +682,11 @@ static void BossGanon_Player_UpdateCloak(BossGanon* this) {
             sCape->windGravity = GdfTune("trident.cape_gravity", -0.4f);
             sCape->windSide = GdfTune("trident.cape_side", 1.5f) * sinf(t * 0.17f) * gust;
             sCape->windWave = GdfTune("trident.cape_wave", 3.0f) * gust;
-            // (spread as wide at the hem as in his other stances, against the wind gathering it in)
-            sCape->hemFlare *= 1.0f + GdfTune("trident.cape_hem_extra", 1.0f) * sGdfTridentWind;
+            // (spread as wide at the hem as in his other stances, against the wind gathering it in: the Royal Cape only,
+            // the Fire and Ice Mantles flare wide enough already)
+            if (!BossGanon_Player_ZoraLook() && !BossGanon_Player_GoronLook()) {
+                sCape->hemFlare *= 1.0f + GdfTune("trident.cape_hem_extra", 1.0f) * sGdfTridentWind;
+            }
         }
         if (sCape->billowPhase > 2.0f * M_PI * 100.0f) {
             sCape->billowPhase -= 2.0f * M_PI * 100.0f;
