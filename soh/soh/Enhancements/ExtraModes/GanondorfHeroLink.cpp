@@ -29,11 +29,15 @@ extern "C" {
 #include "assets/objects/object_tw/object_tw.h"
 #include "GanondorfTuning.h"
 #include "PlayAsGanondorf.h"
+#include "GanondorfLightArena.h"
 #include "GanondorfHeroLink.h"
 #include "GanondorfHeroTitle.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 extern PlayState* gPlayState;
+s32 Player_InflictDamage(PlayState* play, s32 damage);
+void BossGanon_Player_ResetHeroStates(void);
 extern u8 gGdfHeroOrganAlpha;
+u8 gGdfHeroFromMalon = false; // the fight was chosen from Malon's menu (GanondorfTravelMalon.cpp): won, back to her
 void Player_DrawGameplay(PlayState* play, Player* this_, s32 lod, Gfx* cullDList, OverrideLimbDrawOpa overrideLimbDraw);
 Actor* BossGanon_HeroIncomingBall(PlayState* play, Actor* hero, f32 range, s32* big);
 void BossGanon_Player_HeroIntroSet(PlayState* play, s32 phase);
@@ -92,7 +96,8 @@ struct HeroState {
     u8 melee = 0;       // up close: 0 coming in, 1 his combo, 2 stepping round
     s16 meleeT = 0, combo = 0;
     s16 hurtT = 0;      // frames he flashes red, struck (Dark Link's dodges make him untouchable too, but unhurt)
-    s16 pierceT = 0;    // frames one of them strikes Ganondorf even in the air
+    Vec3f safe = {};    // the last floor he stood on (he's put back there if he ever falls off the arena)
+    bool safeOk = false;
     Vec3f from = {}, to = {}; // a thrust's line
     bool struck = false;
     s16 lunge = 0;
@@ -139,13 +144,14 @@ bool GanondorfAloft() {
     return Classic() && aloft && (sH.stunT == 0);
 }
 
-bool ActorStillThere(PlayState* play, Actor* a, s32 cat) {
+// (still there, and still the kind of thing it was: a gone actor's memory can be taken by a new one)
+bool ActorStillThere(PlayState* play, Actor* a, s32 cat, s16 id = -1) {
     if (a == nullptr) {
         return false;
     }
     for (Actor* it = play->actorCtx.actorLists[cat].head; it != nullptr; it = it->next) {
         if (it == a) {
-            return it->update != nullptr;
+            return (it->update != nullptr) && ((id < 0) || (it->id == id));
         }
     }
     return false;
@@ -191,7 +197,7 @@ void StartAct(PlayState* play, Player* hero, u8 act) {
 }
 
 void EndAct(PlayState* play, Player* hero) {
-    if (ActorStillThere(play, sH.bomb, ACTORCAT_EXPLOSIVE) && (GET_PLAYER(play)->heldActor != sH.bomb)) {
+    if (ActorStillThere(play, sH.bomb, ACTORCAT_EXPLOSIVE, ACTOR_EN_BOM) && (GET_PLAYER(play)->heldActor != sH.bomb)) {
         sH.bomb->velocity.y = 2.0f; // (dropped where he stands, still lit)
     }
     sH.bomb = nullptr;
@@ -247,6 +253,18 @@ void ShootArrow(PlayState* play, Player* hero) {
     sH.arrowNext = (sH.arrowNext + 1) % HERO_ARROWS;
 }
 
+// Is there floor there (not far below where he stands)? The Light arena's edge is open: nothing he does may carry him
+// over it
+bool FloorAt(PlayState* play, Vec3f at, f32 fromY) {
+    CollisionPoly* poly;
+    s32 bgId;
+    f32 floorY;
+
+    at.y = fromY + 50.0f;
+    floorY = BgCheck_EntityRaycastFloor3(&play->colCtx, &poly, &bgId, &at);
+    return (floorY > (BGCHECK_Y_MIN + 1.0f)) && (floorY > fromY - GdfTune("hero.max_drop", 120.0f));
+}
+
 // Ganondorf's chest (Link, under him, is where he is)
 Vec3f GanonChest(PlayState* play) {
     Vec3f at = GET_PLAYER(play)->actor.world.pos;
@@ -255,16 +273,26 @@ Vec3f GanonChest(PlayState* play) {
     return at;
 }
 
-// One of his own arts strikes Ganondorf: a hit he feels even in the air (no stun)
-void StrikeGanondorf(PlayState* play, Player* hero, const char* dmgKey, f32 dmgDef) {
+// One of his own arts strikes Ganondorf: a hit he feels even in the air (no stun). Only that hit: its damage, his
+// flinch, nothing knocked out of the air and nothing else let through. His cape held up (R) turns it aside if it comes
+// at him from the front (true: it struck)
+bool StrikeGanondorf(PlayState* play, Player* hero, const char* dmgKey, f32 dmgDef) {
     Player* player = GET_PLAYER(play);
     Vec3f at = GanonChest(play);
+    s16 from = (s16)(Math_Vec3f_Yaw(&player->actor.world.pos, &hero->actor.world.pos) - player->actor.shape.rot.y);
 
-    sH.pierceT = 4;
-    Actor_SetPlayerKnockbackSmall(play, &hero->actor, 4.0f, Math_Vec3f_Yaw(&hero->actor.world.pos, &player->actor.world.pos),
-                                  2.0f, (u32)Tune(dmgKey, dmgDef, 0, 255));
+    if (PlayAsGanondorf_IsCapeShielding() && (ABS(from) < (s16)Tune("hero.cape_front", 16384.0f, 0, 32767))) {
+        EffectSsHitMark_SpawnFixedScale(play, 1, &at);
+        Audio_PlayActorSound2(&player->actor, NA_SE_IT_SHIELD_REFLECT_SW);
+        return false;
+    }
+    if (player->invincibilityTimer <= 0) {
+        Player_InflictDamage(play, -(s32)Tune(dmgKey, dmgDef, 0, 255));
+        player->invincibilityTimer = (s8)Tune("hero.art_flinch", 20.0f, 1, 100); // (his flinch: z_boss_ganon.c sees it)
+    }
     EffectSsHitMark_SpawnFixedScale(play, 0, &at);
     Audio_PlayActorSound2(&player->actor, NA_SE_IT_SWORD_STRIKE);
+    return true;
 }
 
 // On the floor under him (or where he is, if there's none)
@@ -327,6 +355,11 @@ void RunRush(PlayState* play, Player* hero, s16 t) {
         sH.to.x += Math_SinS(yaw) * past;
         sH.to.z += Math_CosS(yaw) * past;
         sH.to = ClampToRoom(play, sH.from, sH.to);
+        // (not over the edge: shortened until there's floor where it ends)
+        for (s32 n = 0; (n < 8) && !FloorAt(play, sH.to, sH.from.y); n++) {
+            sH.to.x = sH.from.x + (sH.to.x - sH.from.x) * 0.7f;
+            sH.to.z = sH.from.z + (sH.to.z - sH.from.z) * 0.7f;
+        }
         sH.struck = false;
         hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = yaw;
         Anim(play, hero, gPlayerAnim_link_fighter_pierce_kiru, false, -2.0f);
@@ -600,7 +633,7 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
                     sH.bomb = &bomb->actor;
                 }
             }
-            if ((sH.bomb != nullptr) && (!ActorStillThere(play, sH.bomb, ACTORCAT_EXPLOSIVE) ||
+            if ((sH.bomb != nullptr) && (!ActorStillThere(play, sH.bomb, ACTORCAT_EXPLOSIVE, ACTOR_EN_BOM) ||
                                          (player->heldActor == sH.bomb))) {
                 sH.bomb = nullptr; // (gone, or Ganondorf took it from him)
             }
@@ -716,6 +749,21 @@ void SetStick(PlayState* play, Input* input, s16 worldYaw, f32 tilt) {
     }
 }
 
+// The stick that way, unless that way is over the edge (then he holds where he is)
+void SafeStick(PlayState* play, Input* input, Player* hero, s16 worldYaw, f32 tilt) {
+    Vec3f ahead = hero->actor.world.pos;
+    f32 look = GdfTune("hero.edge_look", 90.0f);
+
+    ahead.x += Math_SinS(worldYaw) * look;
+    ahead.z += Math_CosS(worldYaw) * look;
+    if (FloorAt(play, ahead, hero->actor.world.pos.y)) {
+        SetStick(play, input, worldYaw, tilt);
+    } else {
+        input->cur.stick_x = input->cur.stick_y = 0;
+        PadUtils_UpdateRelXY(input);
+    }
+}
+
 // Spin attacks and jump attacks, on top of Dark Link's fencing
 void SwordArts(PlayState* play, Player* hero, Input* input, bool ready) {
     if (sH.spin > 0) {
@@ -765,7 +813,7 @@ void SwordArts(PlayState* play, Player* hero, Input* input, bool ready) {
         input->cur.button = BTN_A | BTN_Z;
         input->press.button = BTN_A;
         input->prev.button = BTN_Z;
-        SetStick(play, input, hero->actor.yawTowardsPlayer, 127.0f);
+        SafeStick(play, input, hero, hero->actor.yawTowardsPlayer, 127.0f);
         Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
     }
 }
@@ -824,7 +872,7 @@ bool Tennis(PlayState* play, Player* hero, Input* input, u8 attacking) {
         // Too close for a rally: he backs away from Ganondorf, facing him, ready, so the ball comes in at a slant he
         // can meet
         hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = hero->actor.yawTowardsPlayer;
-        SetStick(play, input, (s16)(hero->actor.yawTowardsPlayer + 0x8000), 127.0f);
+        SafeStick(play, input, hero, (s16)(hero->actor.yawTowardsPlayer + 0x8000), 127.0f);
         input->cur.button = BTN_Z;
         input->press.button = 0;
         return true;
@@ -866,7 +914,7 @@ void KeepToEdge(PlayState* play, Player* hero, Input* input) {
         return;
     }
     if (d < keep) {
-        SetStick(play, input, away, 127.0f); // back out
+        SafeStick(play, input, hero, away, 127.0f); // back out
     } else {
         // Drifting round the edge, facing him
         if (--sH.strafe <= -90) {
@@ -876,7 +924,7 @@ void KeepToEdge(PlayState* play, Player* hero, Input* input) {
             input->cur.stick_x = input->cur.stick_y = 0;
             PadUtils_UpdateRelXY(input);
         } else {
-            SetStick(play, input, (s16)(hero->actor.yawTowardsPlayer + ((sH.strafe > 0) ? 0x4000 : -0x4000)), 45.0f);
+            SafeStick(play, input, hero, (s16)(hero->actor.yawTowardsPlayer + ((sH.strafe > 0) ? 0x4000 : -0x4000)), 45.0f);
         }
         input->cur.button |= BTN_Z;
     }
@@ -921,7 +969,7 @@ void LightArrowsReach(PlayState* play) {
 
     chest.y += 60.0f;
     for (Actor*& a : sH.arrows) {
-        if ((a == nullptr) || !ActorStillThere(play, a, ACTORCAT_ITEMACTION)) {
+        if ((a == nullptr) || !ActorStillThere(play, a, ACTORCAT_ITEMACTION, ACTOR_EN_ARROW)) {
             a = nullptr;
             continue;
         }
@@ -985,6 +1033,12 @@ void OnSpawnEntry(bool* should, va_list args) {
     PlayState* play = va_arg(args, PlayState*);
     Actor** out = va_arg(args, Actor**);
 
+    // (no other Dark Link where the Hero fights: they'd share Dark Link's own state, and both go wrong)
+    if (*should && (play != nullptr) && HeroOn() && (entry->id == ACTOR_EN_TORCH2) && (entry->params != GDF_HERO_PARAMS) &&
+        ((play->sceneNum == SCENE_GANONDORF_BOSS) || ((play->sceneNum == SCENE_SASATEST) && GdfArena_Active()))) {
+        *should = false;
+        return;
+    }
     if (!*should || (play == nullptr) || (play->sceneNum != SCENE_GANONDORF_BOSS) || (entry->id != ACTOR_BOSS_GANON) ||
         (entry->params >= 0x64) || !HeroOn() || (gSaveContext.gameMode != GAMEMODE_NORMAL)) {
         return; // (the title screen is set in this room too: its Ganondorf stays)
@@ -1214,10 +1268,16 @@ void SpawnPendingHero() {
 
 void RegisterHeroLink() {
     REGISTER_VB_SHOULD(VB_SPAWN_ACTOR_ENTRY, { OnSpawnEntry(should, args); });
-    GameInteractor::Instance->RegisterGameHook<GameInteractor::OnSceneInit>([](int16_t) {
+    GameInteractor::Instance->RegisterGameHook<GameInteractor::OnSceneInit>([](int16_t scene) {
         ResetState();
         sFightStarted = false;
         sOrganFading = false;
+        gGdfHeroOrganAlpha = 255;
+        BossGanon_Player_ResetHeroStates(); // (no stun or shock from the last fight carried into this area)
+        if ((scene != SCENE_GANONDORF_BOSS) && (scene != SCENE_SASATEST)) {
+            gGdfHeroFromMalon = false;
+            sArenaHero = false;
+        }
         sIntro = HeroIntro(); // (its camera went with the old scene)
     });
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerUpdate>([]() {
@@ -1318,8 +1378,22 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     if (sH.shockT > 0) {
         sH.shockT--;
     }
-    if (sH.pierceT > 0) {
-        sH.pierceT--;
+    // Never lost over the edge: on his feet, where he stands is noted; fallen far below it, he's put back (in a flash)
+    if ((hero->actor.bgCheckFlags & BGCHECKFLAG_GROUND) && (hero->actor.floorHeight > (BGCHECK_Y_MIN + 1.0f))) {
+        sH.safe = hero->actor.world.pos;
+        sH.safeOk = true;
+    } else if (sH.safeOk && (sH.act != HA_HOOK) &&
+               (hero->actor.world.pos.y < sH.safe.y - GdfTune("hero.rescue_drop", 300.0f))) {
+        Vec3f at = sH.safe;
+
+        hero->actor.world.pos = hero->actor.prevPos = sH.safe;
+        hero->actor.velocity.y = 0.0f;
+        hero->linearVelocity = 0.0f;
+        Sparkles(play, &at, 12, 255, 255, 170);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_EV_FAIRY_DASH);
+    }
+    if ((sH.din != nullptr) && !ActorStillThere(play, sH.din, ACTORCAT_ITEMACTION, ACTOR_MAGIC_FIRE)) {
+        sH.din = nullptr;
     }
     if ((sH.specialCd > 0) && (sH.act == HA_NONE)) {
         sH.specialCd--;
@@ -1399,6 +1473,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
 
             if (GanondorfAloft()) {
                 if ((d > 200.0f) && (d < GdfTune("hero.hook_range", 900.0f)) &&
+                    FloorAt(play, GET_PLAYER(play)->actor.world.pos, hero->actor.world.pos.y) &&
                     (Rand_ZeroOne() < GdfTune("hero.hook_chance", 0.006f))) {
                     art = HA_HOOK;
                 } else if ((d > 220.0f) && (Rand_ZeroOne() < GdfTune("hero.beam_chance", 0.004f))) {
@@ -1451,7 +1526,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
                         if (d < 220.0f) {
                             to += (s16)((sH.strafe > 0) ? 0x1400 : -0x1400); // (in at an angle, round his guard)
                         }
-                        SetStick(play, input, to, (d > 250.0f) ? 127.0f : GdfTune("hero.close_in_speed", 90.0f));
+                        SafeStick(play, input, hero, to, (d > 250.0f) ? 127.0f : GdfTune("hero.close_in_speed", 90.0f));
                     } else {
                         input->cur.stick_x = input->cur.stick_y = 0;
                         PadUtils_UpdateRelXY(input);
@@ -1479,7 +1554,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
                     }
                     break;
                 default: // a step round to one side, then in again
-                    SetStick(play, input, (s16)(hero->actor.yawTowardsPlayer + ((sH.strafe > 0) ? 0x5000 : -0x5000)),
+                    SafeStick(play, input, hero, (s16)(hero->actor.yawTowardsPlayer + ((sH.strafe > 0) ? 0x5000 : -0x5000)),
                              GdfTune("hero.step_speed", 80.0f));
                     if (--sH.meleeT <= 0) {
                         sH.melee = 0;
@@ -1557,11 +1632,17 @@ extern "C" s32 GdfHero_Fallen(Player* hero, PlayState* play) {
     // And the game's ending (as after Ganon: the Chamber of Sages, then the credits)
     if ((t == (s16)Tune("hero.ending_after", 300.0f, 80, 3000)) && Tune("hero.ending", 1.0f, 0, 1) &&
         (play->transitionTrigger == TRANS_TRIGGER_OFF)) {
-        play->nextEntranceIndex = ENTR_CHAMBER_OF_THE_SAGES_0;
-        gSaveContext.nextCutsceneIndex = 0xFFF2;
+        // (a fight from Malon's menu: back to Link's house, the playthrough going on. Ganondorf's age is left as it is)
+        if (gGdfHeroFromMalon) {
+            play->nextEntranceIndex = ENTR_LINKS_HOUSE_CHILD_SPAWN;
+            gSaveContext.nextCutsceneIndex = 0;
+        } else {
+            play->nextEntranceIndex = ENTR_CHAMBER_OF_THE_SAGES_0;
+            gSaveContext.nextCutsceneIndex = 0xFFF2;
+        }
+        gGdfHeroFromMalon = false;
         play->transitionTrigger = TRANS_TRIGGER_START;
         play->transitionType = TRANS_TYPE_FADE_WHITE;
-        play->linkAgeOnLoad = 1;
     }
     if (t > 30000) {
         sH.fallenT = 100;
@@ -1577,6 +1658,7 @@ static void GdfHero_DrawArts(Player* hero, PlayState* play) {
     OPEN_DISPS(play->state.gfxCtx);
     Matrix_Push();
     if (sH.beamOn && (sH.beamDist > 1.0f)) {
+        FrameInterpolation_RecordOpenChild(&sH.beamFrom, 0); // (its own, so the smoothing between frames knows it)
         u8 alpha = (u8)CLAMP(sH.beamScale * 100.0f * 255.0f, 0.0f, 255.0f);
 
         Gfx_SetupDL_25Xlu(play->state.gfxCtx);
@@ -1593,8 +1675,10 @@ static void GdfHero_DrawArts(Player* hero, PlayState* play) {
         Matrix_Scale(sH.beamScale, sH.beamScale, (sH.beamDist * 0.01f * 98.0f) / 20000.0f, MTXMODE_APPLY);
         gSPMatrix(POLY_XLU_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_LOAD | G_MTX_MODELVIEW | G_MTX_NOPUSH);
         gSPDisplayList(POLY_XLU_DISP++, (Gfx*)gTwinrovaBeamDL);
+        FrameInterpolation_RecordCloseChild();
     }
     if (sH.hookOut) {
+        FrameInterpolation_RecordOpenChild(&sH.tip, 0);
         Vec3f hand = (hero->unk_3C8.y != 0.0f) ? hero->unk_3C8 : hero->actor.world.pos;
         f32 dx = hand.x - sH.tip.x;
         f32 dy = hand.y - sH.tip.y;
@@ -1616,6 +1700,7 @@ static void GdfHero_DrawArts(Player* hero, PlayState* play) {
         Matrix_Scale(0.015f, 0.015f, sqrtf(SQ(dy) + SQ(xz)) * 0.01f, MTXMODE_APPLY);
         gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
         gSPDisplayList(POLY_OPA_DISP++, (Gfx*)gLinkAdultHookshotChainDL);
+        FrameInterpolation_RecordCloseChild();
     }
     Matrix_Pop();
     CLOSE_DISPS(play->state.gfxCtx);
@@ -1662,12 +1747,18 @@ extern "C" s32 GdfHero_OwnsMagic(Actor* magicParent) {
     if (magicParent == nullptr) {
         return false;
     }
-    if (GdfHero_Is(magicParent) || (magicParent == sH.din)) {
+    if (GdfHero_Is(magicParent)) {
         return true;
     }
-    for (Actor* a : sH.arrows) {
-        if (a == magicParent) {
-            return true;
+    // (his spell and his arrows, still the things he cast and shot: their memory may be someone else's by now)
+    if ((magicParent == sH.din) && (magicParent->id == ACTOR_MAGIC_FIRE) && (magicParent->update != nullptr)) {
+        return true;
+    }
+    if (magicParent->id == ACTOR_EN_ARROW) {
+        for (Actor* a : sH.arrows) {
+            if ((a == magicParent) && (a->update != nullptr)) {
+                return true;
+            }
         }
     }
     return false;
@@ -1684,8 +1775,7 @@ extern "C" s32 GdfHero_GanondorfStunned(void) {
 }
 
 extern "C" s32 GdfHero_ShieldsGanondorf(PlayState* play) {
-    return (play != nullptr) && ((u32)(play->gameplayFrames - sH.seenFrame) < 3) && sH.engaged && GanondorfAloft() &&
-           (sH.pierceT == 0); // (his own arts strike him even there)
+    return (play != nullptr) && ((u32)(play->gameplayFrames - sH.seenFrame) < 3) && sH.engaged && GanondorfAloft();
 }
 
 // Stunned: by a rally he loses or his own Big Magic, down on his knees once he lands; by a Light Arrow, the game's

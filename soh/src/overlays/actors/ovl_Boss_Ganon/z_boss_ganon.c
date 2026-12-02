@@ -16908,6 +16908,15 @@ void BossGanon_Player_BallShock(BossGanon* this, PlayState* play) {
     this->actor.world.pos.y += Math_SinS(this->unk_1A2 * 1500) * 2.0f;
 }
 
+// A new area: nothing of the Hero's fight carried into it
+void BossGanon_Player_ResetHeroStates(void) {
+    sGdfLightStunT = 0;
+    sGdfLightStunNew = false;
+    sGdfBallShockT = 0;
+    sGdfBallShockNew = false;
+    sGdfCsStagger = 0;
+}
+
 static void BossGanon_Player_SetupLightStun(BossGanon* this, PlayState* play) {
     s16 i;
 

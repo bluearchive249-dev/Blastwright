@@ -20,6 +20,7 @@ extern "C" {
 #include "GanondorfTuning.h"
 #include "GanondorfLightArena.h"
 extern PlayState* gPlayState;
+extern u8 gGdfHeroFromMalon;
 }
 
 namespace {
@@ -110,8 +111,10 @@ void Malon_Choose(TravelMalon* self, PlayState* play) {
         Message_CloseTextbox(play);
         self->talking = false;
         if (choice == 0) {
+            gGdfHeroFromMalon = true;
             GoTo(play, ENTR_GANONDORF_BOSS_0, 0xFFEF); // the Hero at the tower top
         } else if (choice == 1) {
+            gGdfHeroFromMalon = true;
             GdfArena_Enter(play, true); // the Hero in the Light arena
         }
         return;

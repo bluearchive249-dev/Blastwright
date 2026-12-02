@@ -1084,7 +1084,9 @@ void Frame() {
         SaveLayout();
     }
     // The file, changed outside the game: read again
-    if ((sScene == play->sceneNum) && (now - sLastCheck > std::chrono::milliseconds(500))) {
+    // (not under the Light arena, which borrows the blank area: its own look stays)
+    if ((sScene == play->sceneNum) && !(InPocket(play) && GdfArena_Active()) &&
+        (now - sLastCheck > std::chrono::milliseconds(500))) {
         sLastCheck = now;
         try {
             bool exists = std::filesystem::exists(sPath);
