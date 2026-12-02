@@ -2944,7 +2944,8 @@ s32 Camera_Battle1(Camera* camera) {
         Camera_CopyPREGToModeValues(camera);
     }
 
-    distance = batt1->distance;
+    // (Ganondorf is far bigger than Link: drawn further back to keep both in view)
+    distance = batt1->distance * PlayAsGanondorf_TargetCameraScale(camera->player);
     sp7C = batt1->swingPitchInitial;
     sp78 = batt1->swingPitchFinal;
     fov = batt1->fov;
@@ -3314,7 +3315,8 @@ s32 Camera_KeepOn1(Camera* camera) {
         camera->inputDir.z = 0;
     }
 
-    sp104 = keep1->unk_04;
+    f32 gdfScale = PlayAsGanondorf_TargetCameraScale(camera->player);
+    sp104 = keep1->unk_04 * gdfScale;
     sp84 = 1;
 
     switch (camera->paramFlags & 0x18) {
@@ -3366,11 +3368,11 @@ s32 Camera_KeepOn1(Camera* camera) {
             break;
     }
     OLib_Vec3fDiffToVecSphGeo(&spD8, at, eyeNext);
-    if (spD8.r < keep1->unk_04) {
-        sp104 = keep1->unk_04;
+    if (spD8.r < keep1->unk_04 * gdfScale) {
+        sp104 = keep1->unk_04 * gdfScale;
         spE8 = OREG(6);
-    } else if (keep1->unk_08 < spD8.r) {
-        sp104 = keep1->unk_08;
+    } else if (keep1->unk_08 * gdfScale < spD8.r) {
+        sp104 = keep1->unk_08 * gdfScale;
         spE8 = OREG(6);
     } else {
         sp104 = spD8.r;

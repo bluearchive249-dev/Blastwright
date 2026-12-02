@@ -1051,6 +1051,17 @@ extern "C" s32 PlayAsGanondorf_AdjustCutsceneView(Camera* camera, Vec3f* eye, Ve
     return true;
 }
 
+// Z-targeting: how much further back the camera sits while he's out (Link's own distances only fit Link)
+extern "C" f32 PlayAsGanondorf_TargetCameraScale(Player* player) {
+    if ((gPlayState == NULL) || !ShouldHideLink(gPlayState, player)) {
+        return 1.0f;
+    }
+    if (FindPlayerGanon(gPlayState) != NULL) {
+        return GdfTune("camera.ztarget_distance_ganon", 1.3f);
+    }
+    return GdfTune("camera.ztarget_distance", 1.7f);
+}
+
 extern "C" f32 PlayAsGanondorf_GetCameraHeight(Player* player) {
     f32 height = Player_GetHeight(player);
 
