@@ -15028,12 +15028,12 @@ static s32 BossGanon_Player_TridentHeld(BossGanon* this) {
            (this->playerGuardWeight < 0.5f);
 }
 
-// The trident's way in the world while he holds it so: behind him and a little out to his right, the prongs up
+// The trident's way in the world while he holds it so (the user's numbers: yaw -1165, i.e. -85, pitch 30, roll 90)
 static void BossGanon_Player_TridentStanceRot(BossGanon* this) {
     Matrix_RotateY(BINANG_TO_RAD(this->actor.shape.rot.y), MTXMODE_NEW);
-    Matrix_RotateY(DEG_TO_RAD(GdfTune("trident.stance_yaw", -165.0f)), MTXMODE_APPLY);
-    Matrix_RotateX(DEG_TO_RAD(GdfTune("trident.stance_pitch", -35.0f)), MTXMODE_APPLY);
-    Matrix_RotateZ(DEG_TO_RAD(GdfTune("trident.stance_roll", 0.0f)), MTXMODE_APPLY);
+    Matrix_RotateY(DEG_TO_RAD(GdfTune("trident.stance_yaw", -85.0f)), MTXMODE_APPLY);
+    Matrix_RotateX(DEG_TO_RAD(GdfTune("trident.stance_pitch", 30.0f)), MTXMODE_APPLY);
+    Matrix_RotateZ(DEG_TO_RAD(GdfTune("trident.stance_roll", 90.0f)), MTXMODE_APPLY);
 }
 
 // His right hand's rotation (limb 10, in its parent's space) for the hold: the sword frame comes out of the hand turned
@@ -15196,13 +15196,10 @@ static void BossGanon_Player_DrawSword(BossGanon* this, PlayState* play) {
                 Vec3f grip;
 
                 if (!carried) {
-                    // Drawn, held as Volga holds his spear: his arm back, one-handed round the upper middle of the
-                    // shaft, the prongs up behind him and the butt slanting down ahead. The same standing, walking and
-                    // running. His hand is turned to it (BossGanon_Player_TridentHand), so it's drawn from his fist
-                    f32 frac = GdfTune("trident.stance_grip_frac", 0.65f);
-
-                    BossGanon_Player_SwordFrame(&this->playerRightHandMtx,
-                                                GDF_TRIDENT_TAIL_Z + (headZ - GDF_TRIDENT_TAIL_Z) * frac);
+                    // Drawn, held as Volga holds his spear (the user's numbers, 2 Dec 2026): his arm back, one-handed
+                    // up toward the prongs, the shaft across his side. The same standing, walking and running. His
+                    // hand is turned to it (BossGanon_Player_TridentHand), so it's drawn from his fist
+                    BossGanon_Player_SwordFrame(&this->playerRightHandMtx, GdfTune("trident.stance_grip", 1300.0f));
                 } else {
                     // Put away: level and straight ahead in his still left fist, held at the middle of the shaft
                     Matrix_Put(&this->playerLeftHandMtx);
