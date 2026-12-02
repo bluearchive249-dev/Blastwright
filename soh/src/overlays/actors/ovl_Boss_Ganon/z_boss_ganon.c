@@ -144,6 +144,9 @@ static s16 sGdfBreakYaw;        // the way to it (he turns to it as he steps in)
 static u8 sGdfTridentWhirring = false; // its flying sound is playing
 static f32 sGdfTridentWind = 0.0f;      // the trident stance's wind in his cape (0 still, 1 full)
 static u8 sGdfTridentStance = false;    // he holds his trident drawn (set each frame by his update)
+static s32 BossGanon_Player_TridentHeld(BossGanon* this);
+static void BossGanon_Player_TridentHand(BossGanon* this, Vec3s* rot);
+static void BossGanon_Player_TridentStanceRot(BossGanon* this);
 void EnGanonMant_SetWear(f32 wear);
 static s16 sGdfRoamHold = 0;     // frames left to leave him standing on his own where he is (the Door of Time)
 static const Vec3s sGdfClipSwdKick[53][13];
@@ -678,6 +681,8 @@ static void BossGanon_Player_UpdateCloak(BossGanon* this) {
             sCape->billowPhase += GdfTune("trident.cape_flutter", 0.35f) * sGdfTridentWind;
             sCape->windGravity = GdfTune("trident.cape_gravity", -0.4f);
             sCape->windSide = GdfTune("trident.cape_side", 1.5f) * sinf(t * 0.17f) * gust;
+            // (spread as wide at the hem as in his other stances, against the wind gathering it in)
+            sCape->hemFlare *= 1.0f + GdfTune("trident.cape_hem_extra", 1.0f) * sGdfTridentWind;
         }
         if (sCape->billowPhase > 2.0f * M_PI * 100.0f) {
             sCape->billowPhase -= 2.0f * M_PI * 100.0f;
@@ -4192,6 +4197,12 @@ s32 BossGanon_OverrideLimbDraw(PlayState* play, s32 limbIndex, Gfx** dList, Vec3
     if ((limbIndex >= 11) && (limbIndex <= 18) && (this == sPlayerGanondorf) && !sGdfPgCapture &&
         BossGanon_Player_HelmetOn() && (GdfTune("helmet.hide_head", 1.0f) != 0.0f)) {
         *dList = NULL;
+    }
+
+    // SoH: "Play as Ganondorf", the trident stance: his right hand turned so his fist closes round the shaft as the
+    // stance holds it (the trident is then drawn from his hand, so the two always agree)
+    if ((limbIndex == 10) && (this == sPlayerGanondorf) && !sGdfPgCapture && BossGanon_Player_TridentHeld(this)) {
+        BossGanon_Player_TridentHand(this, rot);
     }
 
     // SoH: "Play as Ganondorf", the upper half of his hair (limb 14) hangs from his torso's way, not his head's
@@ -9997,6 +10008,13 @@ static void BossGanon_Player_ApplyStanceArms(BossGanon* this) {
         Vec3s rest = sGdfSwordPoses[GDF_POSE_REST][i];
 
         BossGanon_Player_SlerpRot(&back, &fwd, phase, &swing[i]);
+        // The trident stance (Volga's hold): his arm drawn back behind his hip
+        if (BossGanon_Player_HasTrident() && (sPlayerSwordState == GDF_SWORD_DRAWN)) {
+            Vec3s held;
+
+            BossGanon_Player_SlerpRot(&rest, &back, GdfTune("trident.arm_back", 0.9f), &held);
+            rest = held;
+        }
         // A trident is held still at his side while he walks (a swinging arm put the shaft through his legs)
         BossGanon_Player_SlerpRot(&rest, &swing[i], BossGanon_Player_HasTrident() ? 0.0f : this->playerWalkWeight,
                                   &pose[i]);
@@ -15003,6 +15021,73 @@ static void BossGanon_Player_SetBlade(BossGanon* this, Vec3f* base, Vec3f* tip) 
     }
 }
 
+// The trident stance's hold is on: drawn, in his hand, at rest (standing, walking, running; not mid-attack or guarding)
+static s32 BossGanon_Player_TridentHeld(BossGanon* this) {
+    return BossGanon_Player_HasTrident() && (sPlayerSwordState == GDF_SWORD_DRAWN) &&
+           (sGdfTridentState == GDF_TRIDENT_IN_HAND) && (this->actionFunc == BossGanon_Player_SwordIdle) &&
+           (this->playerGuardWeight < 0.5f);
+}
+
+// The trident's way in the world while he holds it so: behind him and a little out to his right, the prongs up
+static void BossGanon_Player_TridentStanceRot(BossGanon* this) {
+    Matrix_RotateY(BINANG_TO_RAD(this->actor.shape.rot.y), MTXMODE_NEW);
+    Matrix_RotateY(DEG_TO_RAD(GdfTune("trident.stance_yaw", -165.0f)), MTXMODE_APPLY);
+    Matrix_RotateX(DEG_TO_RAD(GdfTune("trident.stance_pitch", -35.0f)), MTXMODE_APPLY);
+    Matrix_RotateZ(DEG_TO_RAD(GdfTune("trident.stance_roll", 0.0f)), MTXMODE_APPLY);
+}
+
+// His right hand's rotation (limb 10, in its parent's space) for the hold: the sword frame comes out of the hand turned
+// half round about x, so the hand is the trident's way turned back again. Called from the limb callback, with the
+// parent limb's matrix on top of the stack.
+static void BossGanon_Player_TridentHand(BossGanon* this, Vec3s* rot) {
+    MtxF parent;
+    MtxF want;
+    MtxF local;
+    f32 len[3];
+    f32 p[3][3];
+    f32 w[3][3];
+    s32 r;
+    s32 c;
+    s32 k;
+
+    Matrix_Get(&parent);
+    Matrix_Push();
+    BossGanon_Player_TridentStanceRot(this);
+    Matrix_RotateX(M_PI, MTXMODE_APPLY);
+    Matrix_Get(&want);
+    Matrix_Pop();
+
+    // The parent's rotation, its scale taken out (columns to unit length)
+    p[0][0] = parent.xx; p[0][1] = parent.xy; p[0][2] = parent.xz;
+    p[1][0] = parent.yx; p[1][1] = parent.yy; p[1][2] = parent.yz;
+    p[2][0] = parent.zx; p[2][1] = parent.zy; p[2][2] = parent.zz;
+    w[0][0] = want.xx; w[0][1] = want.xy; w[0][2] = want.xz;
+    w[1][0] = want.yx; w[1][1] = want.yy; w[1][2] = want.yz;
+    w[2][0] = want.zx; w[2][1] = want.zy; w[2][2] = want.zz;
+    for (c = 0; c < 3; c++) {
+        len[c] = sqrtf(SQ(p[0][c]) + SQ(p[1][c]) + SQ(p[2][c]));
+        if (len[c] < 0.0001f) {
+            return;
+        }
+        for (r = 0; r < 3; r++) {
+            p[r][c] /= len[c];
+        }
+    }
+    // local = parent^T * want
+    Matrix_MtxFCopy(&local, &gMtxFClear);
+    for (r = 0; r < 3; r++) {
+        for (c = 0; c < 3; c++) {
+            f32 v = 0.0f;
+
+            for (k = 0; k < 3; k++) {
+                v += p[k][r] * w[k][c];
+            }
+            local.mf[c][r] = v; // (MtxF's mf is [column][row])
+        }
+    }
+    Matrix_MtxFToZYXRotS(&local, rot, 0);
+}
+
 // From the hand matrix (captured in the limb callback) to the sword's own frame
 static void BossGanon_Player_SwordFrame(MtxF* hand, f32 gripZ) {
     f32 scale = CVarGetFloat(CVAR_PLAY_AS_GDF("SwordSize"), GDF_SWORD_SCALE);
@@ -15103,31 +15188,30 @@ static void BossGanon_Player_DrawSword(BossGanon* this, PlayState* play) {
                 this->playerBladeValid = false;
             } else if ((sPlayerSwordState == GDF_SWORD_SHEATHED) ||
                        ((this->actionFunc == BossGanon_Player_SwordIdle) && (this->playerGuardWeight < 0.5f))) {
-                // At rest the trident's set by his body, not his wrist (his fists aren't modelled around a shaft):
-                // put away, carried level and pointing ahead in his left fist; drawn, in his right fist with the
-                // prongs leaning forward and down toward the ground
+                // At rest: put away, carried level and pointing ahead in his left fist (set by his body); drawn, the
+                // stance's hold in his right fist
                 static Vec3f sGrip = { GDF_GRIP_X, GDF_GRIP_Y, GDF_GRIP_Z };
                 u8 carried = sPlayerSwordState == GDF_SWORD_SHEATHED;
                 f32 scale = this->actor.scale.x * CVarGetFloat(CVAR_PLAY_AS_GDF("SwordSize"), GDF_SWORD_SCALE);
                 Vec3f grip;
 
-                Matrix_Put(carried ? &this->playerLeftHandMtx : &this->playerRightHandMtx);
-                Matrix_MultVec3f(&sGrip, &grip);
-                Matrix_Translate(grip.x, grip.y, grip.z, MTXMODE_NEW);
-                Matrix_RotateY(BINANG_TO_RAD(this->actor.shape.rot.y), MTXMODE_APPLY);
                 if (!carried) {
-                    // Drawn, held as Volga holds his spear: one-handed and low at his side, the prongs trailing behind
-                    // him and down toward the ground, turned a little out from his body. The same standing, walking
-                    // and running (a spear carried point-first ahead would run him through if he fell)
-                    Matrix_RotateY(DEG_TO_RAD(GdfTune("trident.stance_yaw", -165.0f)), MTXMODE_APPLY);
-                    Matrix_RotateX(DEG_TO_RAD(GdfTune("trident.stance_pitch", 30.0f)), MTXMODE_APPLY);
-                    Matrix_RotateZ(DEG_TO_RAD(GdfTune("trident.stance_roll", 0.0f)), MTXMODE_APPLY);
+                    // Drawn, held as Volga holds his spear: his arm back, one-handed round the upper middle of the
+                    // shaft, the prongs up behind him and the butt slanting down ahead. The same standing, walking and
+                    // running. His hand is turned to it (BossGanon_Player_TridentHand), so it's drawn from his fist
+                    f32 frac = GdfTune("trident.stance_grip_frac", 0.65f);
+
+                    BossGanon_Player_SwordFrame(&this->playerRightHandMtx,
+                                                GDF_TRIDENT_TAIL_Z + (headZ - GDF_TRIDENT_TAIL_Z) * frac);
+                } else {
+                    // Put away: level and straight ahead in his still left fist, held at the middle of the shaft
+                    Matrix_Put(&this->playerLeftHandMtx);
+                    Matrix_MultVec3f(&sGrip, &grip);
+                    Matrix_Translate(grip.x, grip.y, grip.z, MTXMODE_NEW);
+                    Matrix_RotateY(BINANG_TO_RAD(this->actor.shape.rot.y), MTXMODE_APPLY);
+                    Matrix_Scale(scale, scale, scale, MTXMODE_APPLY);
+                    Matrix_Translate(0.0f, 0.0f, -GDF_TRIDENT_CARRY_GRIP_Z, MTXMODE_APPLY);
                 }
-                Matrix_Scale(scale, scale, scale, MTXMODE_APPLY);
-                // Put away: level and straight ahead in his still left fist, held at the middle of the shaft
-                Matrix_Translate(0.0f, 0.0f,
-                                 carried ? -GDF_TRIDENT_CARRY_GRIP_Z : -GdfTune("trident.stance_grip", -1300.0f),
-                                 MTXMODE_APPLY);
                 if (carried) {
                     this->playerBladeValid = false;
                 } else {
