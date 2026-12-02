@@ -21,6 +21,7 @@
 #include <ship/Context.h>
 #include <ship/resource/ResourceManager.h>
 #include <fast/resource/type/Vertex.h>
+#include <fast/lus_gbi.h>
 #include "soh/resource/type/Array.h"
 
 extern "C" {
