@@ -1930,7 +1930,10 @@ TargetRangeParams D_80115FF8[] = {
 };
 
 u32 Attention_ActorIsInRange(Actor* actor, f32 arg1) {
-    return arg1 < D_80115FF8[actor->targetMode].rangeSq;
+    // SoH: "Play as Ganondorf", further as him (the lock's hold too: that's this range, scaled)
+    f32 scale = PlayAsGanondorf_TargetRangeScale();
+
+    return arg1 < D_80115FF8[actor->targetMode].rangeSq * SQ(scale);
 }
 
 s32 Attention_ShouldReleaseLockOn(Actor* actor, Player* player, s32 flag) {

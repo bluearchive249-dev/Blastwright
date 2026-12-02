@@ -783,6 +783,12 @@ extern "C" u16 GdfHero_Music(void) {
 
 extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 attacking) {
     sH.seenFrame = play->gameplayFrames;
+    // Z-targeting him holds: a long reach (he keeps to the arena's edge while Ganondorf is aloft), and no dropping the
+    // lock when he's struck or leaps as Dark Link did; only when he falls for good
+    hero->actor.targetMode = (u8)Tune("hero.target_mode", 4, 0, 9);
+    if ((sH.fallenT == 0) && (hero->actor.colChkInfo.health > 0)) {
+        hero->actor.flags |= ACTOR_FLAG_ATTENTION_ENABLED;
+    }
     if (IntroFrame(play, hero, input)) {
         return;
     }

@@ -74,6 +74,7 @@ s32 PlayAsGanondorf_UsePoeNavi(void);
 
 // He kicks doors off their hinges instead of opening them
 s32 PlayAsGanondorf_ShouldKickDoors(void);
+f32 PlayAsGanondorf_TargetRangeScale(void); // Z-targeting's reach as him (1: the game's own)
 
 // His own footsteps replace Link's while he walks on the ground
 s32 PlayAsGanondorf_OwnsFootsteps(Player* player);
