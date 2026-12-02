@@ -337,6 +337,19 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
     Vec3f posStep;
     Vec3f backSwayOffset;
     Vec3f sideSwayOffset;
+    // SoH: the player Ganondorf's cloth under water (the Royal Cape, his cloak and robe: not the flame or ice capes):
+    // below the surface each part of it floats, slowed by the water, drifting in a slow current instead of the wind
+    f32 waterY = -32000.0f;
+    f32 sub = 0.0f;
+
+    if (this->ownVertices && (GdfTune("water.cape", 1.0f) != 0.0f) && !BossGanon_Player_GoronLook() &&
+        !BossGanon_Player_ZoraLook()) {
+        Player* player = GET_PLAYER(play);
+
+        if ((player->actor.bgCheckFlags & BGCHECKFLAG_WATER) || (player->actor.yDistToWater > 0.0f)) {
+            waterY = player->actor.world.pos.y + player->actor.yDistToWater;
+        }
+    }
 
     delta.y = 0;
     if (this->actor.params == 0x23) {
@@ -383,6 +396,9 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
             delta.z = 0;
             Matrix_MultVec3f(&delta, &sideSwayOffset);
 
+            // (how far under the surface this part of it is: 0 in the air, 1 fully under)
+            sub = CLAMP((waterY - pos->y) / 8.0f, 0.0f, 1.0f);
+
             // SoH: the player-controlled Ganondorf's cape: its hem flared wide (its edge strands pushed out to either
             // side, more the lower the joint), and its billow (a wave rolling down it from the collar, swelling out
             // behind him and fluttering its sides)
@@ -392,9 +408,11 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
                 f32 wave = sinf(this->billowPhase - i * 0.55f + strandNum * 0.35f);
                 Vec3f extra;
 
+                f32 billow = this->billow * (1.0f - 0.8f * sub); // (the water stills it)
+
                 delta.x = -across * (this->hemFlare * down * down +
-                                     this->billow * 0.6f * sinf(this->billowPhase * 1.3f - i * 0.45f) * down);
-                delta.z = -this->billow * (0.55f + 0.45f * wave) * down;
+                                     billow * 0.6f * sinf(this->billowPhase * 1.3f - i * 0.45f) * down);
+                delta.z = -billow * (0.55f + 0.45f * wave) * down;
                 Matrix_MultVec3f(&delta, &extra);
                 sideSwayOffset.x += extra.x;
                 sideSwayOffset.z += extra.z;
@@ -404,7 +422,7 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
             gravity = this->gravity;
             // SoH: the weather's wind, blowing the cloth its way (more further down) and holding it up a little
             if ((this->worldWindX != 0.0f) || (this->worldWindZ != 0.0f)) {
-                f32 down = i / (GANON_MANT_NUM_JOINTS - 1.0f);
+                f32 down = i / (GANON_MANT_NUM_JOINTS - 1.0f) * (1.0f - sub); // (no wind under water)
 
                 sideSwayOffset.x += this->worldWindX * down;
                 sideSwayOffset.z += this->worldWindZ * down;
@@ -412,18 +430,35 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
             }
             // SoH: a wind through it (the player Ganondorf's trident stance): it holds the cloth up and gusts it side
             // to side, more the further down
-            if (this->wind > 0.0f) {
+            if ((this->wind > 0.0f) && (sub < 1.0f)) {
                 Vec3f gustOffset;
+                f32 wind = this->wind * (1.0f - sub);
 
-                gravity += (this->windGravity - gravity) * this->wind;
+                gravity += (this->windGravity - gravity) * wind;
                 // (and ripples up and down, a wave rolling from the collar to the hem, swelling further down)
-                gravity += this->windWave * this->wind * (i / (GANON_MANT_NUM_JOINTS - 1.0f)) *
+                gravity += this->windWave * wind * (i / (GANON_MANT_NUM_JOINTS - 1.0f)) *
                            sinf(this->billowPhase * 1.1f - i * 0.6f + strandNum * 0.4f);
-                delta.x = this->windSide * this->wind * (i / (GANON_MANT_NUM_JOINTS - 1.0f));
+                delta.x = this->windSide * wind * (i / (GANON_MANT_NUM_JOINTS - 1.0f));
                 delta.z = 0.0f;
                 Matrix_MultVec3f(&delta, &gustOffset);
                 sideSwayOffset.x += gustOffset.x;
                 sideSwayOffset.z += gustOffset.z;
+            }
+            // Under water: it floats, all but weightless, and drifts in a slow, rolling current
+            if (sub > 0.0f) {
+                f32 down = i / (GANON_MANT_NUM_JOINTS - 1.0f);
+                f32 t = (f32)play->gameplayFrames * GdfTune("water.cape_current_speed", 0.06f);
+                f32 drift = GdfTune("water.cape_current", 1.2f) * sub * down;
+                Vec3f current;
+
+                gravity += (GdfTune("water.cape_gravity", -0.6f) - gravity) * sub;
+                gravity += drift * 0.5f * sinf(t * 0.8f - i * 0.5f + strandNum * 0.3f);
+                delta.x = drift * sinf(t - i * 0.4f + strandNum * 0.25f);
+                delta.z = -drift * (0.5f + 0.5f * sinf(t * 0.7f - i * 0.35f));
+                Matrix_RotateY(this->baseYaw, MTXMODE_NEW);
+                Matrix_MultVec3f(&delta, &current);
+                sideSwayOffset.x += current.x;
+                sideSwayOffset.z += current.z;
             }
             x = ((pos->x + vel->x) - (pos - 1)->x) + (backSwayOffset.x + sideSwayOffset.x);
             y = ((pos->y + vel->y) - (pos - 1)->y) + gravity;
@@ -548,6 +583,14 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
             vel->x = (pos->x - x) * 80.0f / 100.0f;
             vel->y = (pos->y - y) * 80.0f / 100.0f;
             vel->z = (pos->z - z) * 80.0f / 100.0f;
+            // (the water's drag: it moves slowly there, and settles slowly)
+            if (sub > 0.0f) {
+                f32 keep = 1.0f + (GdfTune("water.cape_drag", 0.45f) - 1.0f) * sub;
+
+                vel->x *= keep;
+                vel->y *= keep;
+                vel->z *= keep;
+            }
 
             if (this->actor.params != 0x23) {
                 f32 velClamp = (this->velocityClamp > 0.0f) ? this->velocityClamp : 5.0f;
