@@ -70,8 +70,8 @@ extern "C" void GdfArena_MakeCollision(CollisionHeader* header) {
         const Vec3s& a = sVtx[p.flags_vIA & 0x1FFF];
         const Vec3s& b = sVtx[p.flags_vIB & 0x1FFF];
         const Vec3s& c = sVtx[p.vIC];
-        f32 ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
-        f32 vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+        f32 ux = (f32)(b.x - a.x), uy = (f32)(b.y - a.y), uz = (f32)(b.z - a.z);
+        f32 vx = (f32)(c.x - a.x), vy = (f32)(c.y - a.y), vz = (f32)(c.z - a.z);
         f32 nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
         f32 l = sqrtf(SQ(nx) + SQ(ny) + SQ(nz));
 
@@ -121,7 +121,7 @@ static void Arena_Draw(Actor* thisx, PlayState* play) {
     gSPDisplayList(POLY_OPA_DISP++, (Gfx*)ARENA_PLATFORM_DL);
     // The Temple of Time's pillars, in a ring round the rim
     for (s32 i = 0; i < n; i++) {
-        f32 a = (2.0f * M_PI * i) / MAX(n, 1);
+        f32 a = (f32)((2.0f * M_PI * i) / MAX(n, 1));
 
         Gfx_SetupDL_25Opa(play->state.gfxCtx);
         Matrix_Translate(sinf(a) * r, GdfTune("arena.pillar_y", 0.0f), cosf(a) * r, MTXMODE_NEW);
