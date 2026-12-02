@@ -154,13 +154,65 @@ static f32 sGdfWeatherStrTo = 0.0f;
 static s16 sGdfWeatherTimer = 0;
 static s16 sGdfWeatherGust = 0;
 
-// A random wind for the weather: outdoors it wanders in direction and strength, now and then gusting; indoors next to
-// none. It blows his cape the world's way, on top of a stance's wind
+// Each place's own wind: how hard it blows steadily, how often a gust comes and how hard, and any rising air
+typedef struct {
+    s16 scene;
+    const char* name; // its key: wind.scene.<name> = [steady, gust chance, gust, updraft]
+    f32 steady;
+    f32 gustChance;
+    f32 gust;
+    f32 updraft;
+} GdfSceneWind;
+
+static const GdfSceneWind sGdfSceneWinds[] = {
+    // Open country
+    { SCENE_HYRULE_FIELD, "hyrule_field", 1.0f, 0.006f, 0.8f, 0.0f },
+    { SCENE_LON_LON_RANCH, "lon_lon_ranch", 0.8f, 0.005f, 0.6f, 0.0f },
+    { SCENE_LAKE_HYLIA, "lake_hylia", 0.9f, 0.006f, 0.7f, 0.0f },
+    { SCENE_GERUDO_VALLEY, "gerudo_valley", 1.3f, 0.01f, 1.0f, 0.3f },     // the canyon funnels it
+    { SCENE_GERUDOS_FORTRESS, "gerudos_fortress", 1.1f, 0.008f, 0.9f, 0.0f },
+    { SCENE_HAUNTED_WASTELAND, "haunted_wasteland", 1.7f, 0.015f, 1.4f, 0.0f }, // the sandstorm
+    { SCENE_DESERT_COLOSSUS, "desert_colossus", 1.4f, 0.012f, 1.2f, 0.2f },
+    { SCENE_DEATH_MOUNTAIN_TRAIL, "death_mountain_trail", 1.3f, 0.01f, 1.0f, 0.0f },
+    { SCENE_DEATH_MOUNTAIN_CRATER, "death_mountain_crater", 0.5f, 0.008f, 0.6f, 2.5f }, // the heat rising
+    { SCENE_KAKARIKO_VILLAGE, "kakariko_village", 0.7f, 0.005f, 0.6f, 0.0f },
+    { SCENE_GRAVEYARD, "graveyard", 0.6f, 0.008f, 0.8f, 0.0f },
+    { SCENE_HYRULE_CASTLE, "hyrule_castle", 0.8f, 0.006f, 0.6f, 0.0f },
+    { SCENE_OUTSIDE_GANONS_CASTLE, "outside_ganons_castle", 1.2f, 0.01f, 1.0f, 0.3f },
+    { SCENE_KOKIRI_FOREST, "kokiri_forest", 0.4f, 0.004f, 0.4f, 0.0f },   // sheltered by the trees
+    { SCENE_LOST_WOODS, "lost_woods", 0.3f, 0.006f, 0.5f, 0.0f },
+    { SCENE_SACRED_FOREST_MEADOW, "sacred_forest_meadow", 0.5f, 0.005f, 0.5f, 0.0f },
+    { SCENE_ZORAS_RIVER, "zoras_river", 0.7f, 0.005f, 0.5f, 0.0f },
+    { SCENE_ZORAS_FOUNTAIN, "zoras_fountain", 0.8f, 0.006f, 0.6f, 0.0f },
+    { SCENE_GANONS_TOWER_COLLAPSE_EXTERIOR, "tower_collapse", 1.5f, 0.015f, 1.4f, 0.5f }, // the storm
+    { SCENE_GANON_BOSS, "ganon_arena", 1.4f, 0.012f, 1.2f, 0.3f },
+    // Indoors: little steady air, but drafts through cracks and opened walls
+    { SCENE_SPIRIT_TEMPLE, "spirit_temple", 0.12f, 0.01f, 0.9f, 0.0f },  // desert air forcing its way in
+    { SCENE_SPIRIT_TEMPLE_BOSS, "spirit_temple_boss", 0.15f, 0.01f, 0.9f, 0.0f },
+    { SCENE_SHADOW_TEMPLE, "shadow_temple", 0.1f, 0.008f, 0.7f, 0.0f },  // cold drafts from the deep
+    { SCENE_FIRE_TEMPLE, "fire_temple", 0.1f, 0.004f, 0.4f, 1.8f },      // the lava's heat rising
+    { SCENE_FOREST_TEMPLE, "forest_temple", 0.1f, 0.005f, 0.5f, 0.0f },
+    { SCENE_ICE_CAVERN, "ice_cavern", 0.15f, 0.007f, 0.6f, 0.0f },
+    { SCENE_WATER_TEMPLE, "water_temple", 0.02f, 0.001f, 0.2f, 0.0f },   // still, close air
+    { SCENE_BOTTOM_OF_THE_WELL, "bottom_of_the_well", 0.03f, 0.002f, 0.3f, 0.0f },
+    { SCENE_DODONGOS_CAVERN, "dodongos_cavern", 0.05f, 0.003f, 0.3f, 0.8f },
+    { SCENE_INSIDE_GANONS_CASTLE, "inside_ganons_castle", 0.15f, 0.008f, 0.8f, 0.0f }, // its barriers' magic
+    { SCENE_GANONS_TOWER, "ganons_tower", 0.15f, 0.008f, 0.7f, 0.0f },
+    { SCENE_GANONDORF_BOSS, "tower_top", 0.3f, 0.01f, 0.9f, 0.0f },      // the open windows high up
+};
+
+// A random wind for the weather: in each place as that place's air is (above), anywhere else outdoors a wandering
+// wind and indoors next to none; now and then a gust (indoors a draft from some crack, from any side). It blows his
+// cape the world's way, on top of a stance's wind
 static void BossGanon_Player_UpdateWeather(EnGanonMant* cape) {
     PlayState* play = gPlayState;
     u8 outdoors;
-    f32 cap;
+    f32 steady;
+    f32 gustChance;
+    f32 gustStr;
+    f32 updraft = 0.0f;
     f32 push;
+    s32 i;
 
     if ((play == NULL) || (cape == NULL)) {
         return;
@@ -170,30 +222,49 @@ static void BossGanon_Player_UpdateWeather(EnGanonMant* cape) {
         return;
     }
     outdoors = (play->skyboxId == SKYBOX_NORMAL_SKY) && !play->envCtx.skyboxDisabled;
-    cap = outdoors ? GdfTune("wind.outdoor", 1.0f) : GdfTune("wind.indoor", 0.08f);
+    steady = outdoors ? GdfTune("wind.outdoor", 1.0f) : GdfTune("wind.indoor", 0.08f);
+    gustChance = GdfTune("wind.gust_chance", 0.006f);
+    gustStr = steady * (GdfTune("wind.gust", 1.8f) - 1.0f);
+    for (i = 0; i < ARRAY_COUNT(sGdfSceneWinds); i++) {
+        const GdfSceneWind* w = &sGdfSceneWinds[i];
+
+        if (w->scene == play->sceneNum) {
+            char key[64];
+
+            snprintf(key, sizeof(key), "wind.scene.%s", w->name);
+            steady = GdfTuneAt(key, 0, w->steady);
+            gustChance = GdfTuneAt(key, 1, w->gustChance);
+            gustStr = GdfTuneAt(key, 2, w->gust);
+            updraft = GdfTuneAt(key, 3, w->updraft);
+            break;
+        }
+    }
 
     // A new way and strength to drift toward, every few seconds
     if (--sGdfWeatherTimer <= 0) {
         sGdfWeatherTimer = (s16)(GdfTune("wind.change_frames", 120.0f) * (0.5f + Rand_ZeroOne()));
         sGdfWeatherYawTo = sGdfWeatherYaw + Rand_CenteredFloat(GdfTune("wind.turn_deg", 120.0f)) * (M_PI / 180.0f);
-        sGdfWeatherStrTo = cap * (0.25f + 0.75f * Rand_ZeroOne());
+        sGdfWeatherStrTo = steady * (0.25f + 0.75f * Rand_ZeroOne());
     }
-    // Gusts: a sudden strong blow, a second or so
-    if ((sGdfWeatherGust <= 0) && (Rand_ZeroOne() < GdfTune("wind.gust_chance", 0.006f))) {
+    // Gusts: a sudden blow, a second or so (indoors from wherever the crack is)
+    if ((sGdfWeatherGust <= 0) && (Rand_ZeroOne() < gustChance)) {
         sGdfWeatherGust = (s16)(15 + Rand_ZeroFloat(25.0f));
+        if (!outdoors) {
+            sGdfWeatherYaw = sGdfWeatherYawTo = Rand_ZeroFloat(2.0f * M_PI);
+        }
     }
     if (sGdfWeatherGust > 0) {
         sGdfWeatherGust--;
     }
     Math_ApproachF(&sGdfWeatherYaw, sGdfWeatherYawTo, 0.03f, 0.02f);
-    Math_ApproachF(&sGdfWeatherStr, MIN(sGdfWeatherStrTo * ((sGdfWeatherGust > 0) ? GdfTune("wind.gust", 1.8f) : 1.0f), cap * 2.0f),
-                   0.06f, 0.05f);
+    Math_ApproachF(&sGdfWeatherStr, sGdfWeatherStrTo + ((sGdfWeatherGust > 0) ? gustStr : 0.0f),
+                   (sGdfWeatherGust > 0) ? 0.25f : 0.06f, 0.08f);
     // (and a flicker in it, never perfectly steady)
     push = GdfTune("wind.push", 3.0f) * sGdfWeatherStr *
            (1.0f + 0.25f * sinf((f32)play->gameplayFrames * 0.31f) + 0.15f * sinf((f32)play->gameplayFrames * 0.83f));
     cape->worldWindX = sinf(sGdfWeatherYaw) * push;
     cape->worldWindZ = cosf(sGdfWeatherYaw) * push;
-    cape->worldWindLift = GdfTune("wind.lift", 1.5f) * sGdfWeatherStr;
+    cape->worldWindLift = MIN(GdfTune("wind.lift", 1.5f) * sGdfWeatherStr + updraft, GdfTune("wind.max_lift", 2.8f));
 }
 static s32 BossGanon_Player_TridentHeld(BossGanon* this);
 static void BossGanon_Player_TridentHand(BossGanon* this, Vec3s* rot);
