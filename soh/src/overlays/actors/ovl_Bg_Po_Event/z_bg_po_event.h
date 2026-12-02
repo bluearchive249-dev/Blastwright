@@ -17,6 +17,12 @@ typedef struct BgPoEvent {
     /* 0x016C */ s16 timer;
     /* 0x0170 */ ColliderTris collider;
     /* 0x0190 */ ColliderTrisElement colliderItems[2];
-} BgPoEvent; // size = 0x0248
+    s16 gdfTimer; // SoH: kicked by the player Ganondorf, frames in the air
+} BgPoEvent;
+
+// SoH: "Play as Ganondorf": he kicks one of Amy's puzzle blocks off into the wall, and she comes out of her painting
+// enraged, at once
+s32 BgPoEvent_GdfKickable(Actor* thisx);
+void BgPoEvent_GdfKick(Actor* thisx, PlayState* play, s16 yaw);
 
 #endif

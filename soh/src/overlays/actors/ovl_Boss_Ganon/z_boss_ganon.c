@@ -11986,12 +11986,16 @@ static s32 BossGanon_Player_IsSmashable(s16 id) {
 extern CutsceneData D_80ABFB40[];
 
 #include "overlays/actors/ovl_Obj_Oshihiki/z_obj_oshihiki.h" // SoH: push blocks he kicks away
+#include "overlays/actors/ovl_Bg_Po_Event/z_bg_po_event.h"     // ...and Amy's puzzle blocks
 
 // Shut to him: locked, chained or barred (and so not opened the normal way). And push blocks, at rest: he kicks them
 // off into the wall
 static s32 BossGanon_Player_IsShut(PlayState* play, Actor* a) {
     if (a->id == ACTOR_OBJ_OSHIHIKI) {
         return ObjOshihiki_GdfKickable(a);
+    }
+    if (a->id == ACTOR_BG_PO_EVENT) {
+        return BgPoEvent_GdfKickable(a);
     }
     if (a->id == ACTOR_DOOR_TOKI) {
         // The Door of Time: no stones and no song for him; he kicks it open
@@ -12053,7 +12057,7 @@ static Actor* BossGanon_Player_FindShutDoor(PlayState* play) {
             dyaw = Math_Vec3f_Yaw(&player->actor.world.pos, &a->world.pos) - player->actor.shape.rot.y;
             // (gates and grates are wide, and their origin may be at one end: further for them)
             if (d > ((BossGanon_Player_IsSmashable(a->id) || (a->id == ACTOR_BG_SPOT02_OBJECTS) ||
-                      (a->id == ACTOR_DOOR_TOKI) || (a->id == ACTOR_OBJ_OSHIHIKI))
+                      (a->id == ACTOR_DOOR_TOKI) || (a->id == ACTOR_OBJ_OSHIHIKI) || (a->id == ACTOR_BG_PO_EVENT))
                          ? 170.0f
                                                                                                 : GDF_BREAK_RANGE)) {
                 continue;
@@ -12109,6 +12113,13 @@ static void BossGanon_Player_BreakDoor(BossGanon* this, PlayState* play, Actor* 
         Actor_RequestQuakeAndRumble(&this->actor, play, 3, 6);
         Audio_PlayActorSound2(&this->actor, NA_SE_IT_HAMMER_HIT);
         ObjOshihiki_GdfKick(a, play, sGdfBreakYaw);
+        return;
+    }
+    if (a->id == ACTOR_BG_PO_EVENT) {
+        // One of Amy's puzzle blocks: off it flies, and out she comes, enraged
+        Actor_RequestQuakeAndRumble(&this->actor, play, 3, 6);
+        Audio_PlayActorSound2(&this->actor, NA_SE_IT_HAMMER_HIT);
+        BgPoEvent_GdfKick(a, play, sGdfBreakYaw);
         return;
     }
 

@@ -5,6 +5,9 @@
  */
 
 #include "z_bg_po_event.h"
+#include "objects/gameplay_dangeon_keep/gameplay_dangeon_keep.h"
+#include "overlays/effects/ovl_Effect_Ss_Kakera/z_eff_ss_kakera.h"
+#include "soh/Enhancements/ExtraModes/GanondorfTuning.h"
 #include "objects/object_po_sisters/object_po_sisters.h"
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
@@ -89,6 +92,7 @@ static u8 sBlocksAtRest = 0;
 static Vec3f sZeroVec = { 0.0f, 0.0f, 0.0f };
 
 static u8 sPuzzleState;
+static u8 sGdfEnraged = false; // SoH: a block of hers smashed (BgPoEvent_GdfKick): Amy came out at once
 
 void BgPoEvent_InitPaintings(BgPoEvent* this, PlayState* play) {
     static s16 paintingPosX[] = { -1302, -866, 1421, 985 };
@@ -337,7 +341,10 @@ void BgPoEvent_BlockIdle(BgPoEvent* this, PlayState* play) {
     Player* player = GET_PLAYER(play);
     Actor* amy;
 
-    if (GameInteractor_Should(VB_AMY_SOLVE, sPuzzleState == 0xF)) {
+    if (sGdfEnraged) {
+        // (she's out already: the rest of the blocks sink away as if it were solved)
+        this->actionFunc = BgPoEvent_BlockSolved;
+    } else if (GameInteractor_Should(VB_AMY_SOLVE, sPuzzleState == 0xF)) {
         this->actionFunc = BgPoEvent_BlockSolved;
         if ((this->type == 0) && (this->index == 0)) {
             amy = Actor_Spawn(&play->actorCtx, play, ACTOR_EN_PO_SISTERS, this->dyna.actor.world.pos.x + 30.0f,
@@ -419,7 +426,7 @@ void BgPoEvent_BlockPush(BgPoEvent* this, PlayState* play) {
         this->direction = 5 - ((CVarGetInteger(CVAR_ENHANCEMENT("FasterBlockPush"), 0) * 3) / 5);
         sBlocksAtRest++;
         this->actionFunc = BgPoEvent_BlockIdle;
-        if (this->type == 1) {
+        if ((this->type == 1) || sGdfEnraged) {
             return;
         }
         BgPoEvent_CheckBlock(this);
@@ -645,7 +652,144 @@ void BgPoEvent_Draw(Actor* thisx, PlayState* play) {
 }
 
 void BgPoEvent_Reset(void) {
+    sGdfEnraged = false;
     sBlocksAtRest = 0;
     sPuzzleState = 0;
     blockPushDist = 0.0f;
+}
+// SoH: "Play as Ganondorf", his kick (A in front of one of Amy's blocks, once they've fallen: BossGanon_Player_TryBreakKick).
+// The block flies off the way he kicked it and smashes on the first wall or floor it meets, and Amy bursts out of her
+// painting at once, enraged; the rest of the blocks sink away as if the puzzle were done (her painting burns away as
+// it does then). Beat her as usual.
+void BgPoEvent_GdfFly(BgPoEvent* this, PlayState* play);
+void BgPoEvent_GdfGone(BgPoEvent* this, PlayState* play) {
+}
+
+s32 BgPoEvent_GdfKickable(Actor* thisx) {
+    BgPoEvent* this = (BgPoEvent*)thisx;
+
+    return (GdfTune("block.kick", 1.0f) != 0.0f) && (this->type <= 1) && !sGdfEnraged &&
+           (this->actionFunc == BgPoEvent_BlockIdle);
+}
+
+static void BgPoEvent_GdfEnrage(BgPoEvent* this, PlayState* play) {
+    Actor* painting = NULL;
+    Actor* a;
+    Actor* amy;
+    Vec3f at = this->dyna.actor.world.pos;
+    s16 yaw = this->dyna.actor.shape.rot.y;
+
+    sGdfEnraged = true;
+    sPuzzleState = 0xF; // (her painting burns away as she comes out of it)
+    gSaveContext.timerState = TIMER_STATE_STOP;
+    // Out of her painting, toward the room
+    for (a = play->actorCtx.actorLists[ACTORCAT_BG].head; a != NULL; a = a->next) {
+        if ((a->id == ACTOR_BG_PO_EVENT) && (((BgPoEvent*)a)->type == 4)) {
+            painting = a;
+            break;
+        }
+    }
+    if (painting != NULL) {
+        yaw = painting->shape.rot.y;
+        at = painting->world.pos;
+        at.x += Math_SinS(yaw) * 40.0f;
+        at.z += Math_CosS(yaw) * 40.0f;
+    } else {
+        at.y -= 30.0f;
+    }
+    amy = Actor_Spawn(&play->actorCtx, play, ACTOR_EN_PO_SISTERS, at.x, at.y, at.z, 0, yaw, 0,
+                      this->dyna.actor.params + 0x300);
+    if (amy != NULL) {
+        OnePointCutscene_Init(play, 3170, 30, amy, CAM_ID_MAIN);
+        Actor_SetColorFilter(amy, 0x4000, 255, 0, 30); // (red with rage)
+        Audio_PlayActorSound2(amy, NA_SE_EN_PO_LAUGH2);
+    }
+}
+
+void BgPoEvent_GdfKick(Actor* thisx, PlayState* play, s16 yaw) {
+    BgPoEvent* this = (BgPoEvent*)thisx;
+    Player* player = GET_PLAYER(play);
+    f32 speed = GdfTune("block.kick_speed", 30.0f);
+
+    if (this->dyna.unk_150 != 0.0f) {
+        this->dyna.unk_150 = 0.0f;
+        player->stateFlags2 &= ~PLAYER_STATE2_MOVING_DYNAPOLY;
+    }
+    func_8003EBF8(play, &play->colCtx.dyna, this->dyna.bgId); // (no collision: it's off)
+    thisx->velocity.x = Math_SinS(yaw) * speed;
+    thisx->velocity.z = Math_CosS(yaw) * speed;
+    thisx->velocity.y = GdfTune("block.kick_lift", 7.0f);
+    thisx->flags |= ACTOR_FLAG_DRAW_CULLING_DISABLED;
+    this->gdfTimer = 0;
+    this->actionFunc = BgPoEvent_GdfFly;
+    Audio_PlayActorSound2(thisx, NA_SE_EV_BLOCK_BOUND);
+    BgPoEvent_GdfEnrage(this, play);
+}
+
+static void BgPoEvent_GdfCrumble(BgPoEvent* this, PlayState* play, Vec3f* at) {
+    Actor* thisx = &this->dyna.actor;
+    f32 size = GdfTune("block.chunk_size", 1.0f);
+    s32 n = (s32)GdfTune("block.chunk_count", 14.0f);
+    s32 i;
+
+    for (i = 0; i < n; i++) {
+        Vec3f pos;
+        Vec3f vel;
+        s16 scale = (s16)CLAMP(((Rand_ZeroOne() - 0.5f) * 11.0f + 13.0f) * size, 4.0f, 120.0f);
+
+        pos.x = at->x + Rand_CenteredFloat(40.0f);
+        pos.y = at->y + Rand_CenteredFloat(40.0f);
+        pos.z = at->z + Rand_CenteredFloat(40.0f);
+        vel.x = Rand_CenteredFloat(14.0f) - thisx->velocity.x * 0.25f;
+        vel.y = Rand_ZeroOne() * 14.0f + 4.0f;
+        vel.z = Rand_CenteredFloat(14.0f) - thisx->velocity.z * 0.25f;
+        EffectSsKakera_Spawn(play, &pos, &vel, at, -550, (Rand_ZeroOne() < 0.3f) ? 65 : 64, 15, 15, 0, scale, 2, 16,
+                             100, KAKERA_COLOR_NONE, OBJECT_GAMEPLAY_DANGEON_KEEP, gBrownFragmentDL);
+    }
+    func_80033480(play, at, 75.0f, 8, 150, 20, 1);
+    Actor_RequestQuakeAndRumble(thisx, play, 2, 8);
+    Audio_PlayActorSound2(thisx, NA_SE_EV_WALL_BROKEN);
+    Audio_PlayActorSound2(thisx, NA_SE_EV_BLOCK_BOUND);
+    // (kept, hidden and still, not killed: the other blocks know it by its place in their chain)
+    thisx->draw = NULL;
+    thisx->velocity.x = thisx->velocity.y = thisx->velocity.z = 0.0f;
+    this->actionFunc = BgPoEvent_GdfGone;
+}
+
+void BgPoEvent_GdfFly(BgPoEvent* this, PlayState* play) {
+    Actor* thisx = &this->dyna.actor;
+    f32 half = 30.0f;
+    Vec3f center = thisx->world.pos;
+    Vec3f ahead;
+    Vec3f hit;
+    CollisionPoly* poly;
+    s32 bgId;
+    f32 speed = sqrtf(SQ(thisx->velocity.x) + SQ(thisx->velocity.z));
+
+    this->gdfTimer++;
+    center.y += half;
+    ahead = center;
+    if (speed > 0.01f) {
+        ahead.x += thisx->velocity.x * (1.0f + half / speed);
+        ahead.z += thisx->velocity.z * (1.0f + half / speed);
+    }
+    ahead.y += thisx->velocity.y;
+    if (BgCheck_EntityLineTest1(&play->colCtx, &center, &ahead, &hit, &poly, true, false, true, true, &bgId)) {
+        BgPoEvent_GdfCrumble(this, play, &hit);
+        return;
+    }
+    ahead = center;
+    ahead.y += thisx->velocity.y - half - 2.0f;
+    if (((thisx->velocity.y < 0.0f) &&
+         BgCheck_EntityLineTest1(&play->colCtx, &center, &ahead, &hit, &poly, false, true, false, true, &bgId)) ||
+        (this->gdfTimer > 60)) {
+        BgPoEvent_GdfCrumble(this, play, &center);
+        return;
+    }
+    thisx->world.pos.x += thisx->velocity.x;
+    thisx->world.pos.y += thisx->velocity.y;
+    thisx->world.pos.z += thisx->velocity.z;
+    thisx->velocity.y = MAX(thisx->velocity.y + GdfTune("block.kick_gravity", -1.6f), -30.0f);
+    thisx->shape.rot.x += (s16)GdfTune("block.kick_spin", 2400.0f);
+    thisx->shape.rot.y += 700;
 }
