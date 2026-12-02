@@ -670,7 +670,9 @@ bool IntroFrame(PlayState* play, Player* hero, Input* input) {
     player->actor.prevPos = linkAt;
     player->actor.velocity.y = 0.0f;
     player->linearVelocity = 0.0f;
-    player->actor.shape.rot.y = player->actor.world.rot.y = (phase < 3) ? (s16)0x8000 : (s16)0;
+    // (his facing at the organ, as the game's own intro has it: the organ animations turn him to the keys)
+    player->actor.shape.rot.y = player->actor.world.rot.y =
+        (phase < 3) ? (s16)GdfTune("hero.intro_organ_yaw", 0.0f) : (s16)0;
 
     // The camera
     if (sIntro.cam == 0) {

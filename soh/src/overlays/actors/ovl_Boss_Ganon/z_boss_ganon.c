@@ -20022,12 +20022,13 @@ void BossGanon_Player_HeroIntroSet(PlayState* play, s32 phase) {
 
 void BossGanon_Player_HeroIntro(BossGanon* this, PlayState* play) {
     SkelAnime_Update(&this->skelAnime);
-    // On the tower organ's bench, his back to the room (the organ, its keys at -z, is the room's own)
+    // On the tower organ's bench, his back to the room (the organ, its keys at -z, is the room's own). As in the
+    // game's own intro his yaw is 0: the organ animations turn him to the keys themselves
     this->actor.world.pos.x = 0.0f;
     this->actor.world.pos.y = GDF_ORGAN_SEAT_HEIGHT;
     this->actor.world.pos.z = -GDF_ORGAN_SEAT_DIST;
-    this->actor.shape.rot.y = this->actor.world.rot.y = 0x8000;
-    this->actor.yawTowardsPlayer = 0x8000;
+    this->actor.shape.rot.y = this->actor.world.rot.y = (s16)GdfTune("hero.intro_organ_yaw", 0.0f);
+    this->actor.yawTowardsPlayer = this->actor.shape.rot.y;
     Math_ApproachF(&this->actor.shape.yOffset, (sGdfHeroIntroPhase >= 2) ? 0.0f : -7000.0f, 0.3f, 700.0f);
     sCape->backPush = -3.0f;
     sCape->backSwayMagnitude = 0.25f;
