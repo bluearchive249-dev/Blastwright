@@ -146,7 +146,8 @@ static f32 sGdfTridentWind = 0.0f;      // the trident stance's wind in his cape
 static u8 sGdfTridentStance = false;    // he holds his trident drawn (set each frame by his update)
 static s32 BossGanon_Player_TridentHeld(BossGanon* this);
 static void BossGanon_Player_TridentHand(BossGanon* this, Vec3s* rot);
-static void BossGanon_Player_TridentStanceRot(BossGanon* this);
+static void BossGanon_Player_TridentStanceRot(BossGanon* this, u8 mode);
+static void BossGanon_Player_PoseKeys(BossGanon* this, s32 limbIndex, Vec3s* rot);
 void EnGanonMant_SetWear(f32 wear);
 static s16 sGdfRoamHold = 0;     // frames left to leave him standing on his own where he is (the Door of Time)
 static const Vec3s sGdfClipSwdKick[53][13];
@@ -4205,8 +4206,13 @@ s32 BossGanon_OverrideLimbDraw(PlayState* play, s32 limbIndex, Gfx** dList, Vec3
 
     // SoH: "Play as Ganondorf", the trident stance: his right hand turned so his fist closes round the shaft as the
     // stance holds it (the trident is then drawn from his hand, so the two always agree)
-    if ((limbIndex == 10) && (this == sPlayerGanondorf) && !sGdfPgCapture && BossGanon_Player_TridentHeld(this)) {
+    if ((limbIndex == 10) && (this == sPlayerGanondorf) && !sGdfPgCapture && BossGanon_Player_TridentHeld(this) &&
+        (GdfTune("trident.hand_solve", 0.0f) != 0.0f)) {
         BossGanon_Player_TridentHand(this, rot);
+    }
+    // SoH: "Play as Ganondorf", his whole body tunable limb by limb (pose.* always, trident.pose.* in the trident stance)
+    if ((this == sPlayerGanondorf) && !sGdfPgCapture) {
+        BossGanon_Player_PoseKeys(this, limbIndex, rot);
     }
 
     // SoH: "Play as Ganondorf", the upper half of his hair (limb 14) hangs from his torso's way, not his head's
@@ -15034,8 +15040,8 @@ static s32 BossGanon_Player_TridentHeld(BossGanon* this) {
 }
 
 // The trident's way in the world while he holds it so (the user's numbers: yaw -1165, i.e. -85, pitch 30, roll 90)
-static void BossGanon_Player_TridentStanceRot(BossGanon* this) {
-    Matrix_RotateY(BINANG_TO_RAD(this->actor.shape.rot.y), MTXMODE_NEW);
+static void BossGanon_Player_TridentStanceRot(BossGanon* this, u8 mode) {
+    Matrix_RotateY(BINANG_TO_RAD(this->actor.shape.rot.y), mode);
     Matrix_RotateY(DEG_TO_RAD(GdfTune("trident.stance_yaw", -85.0f)), MTXMODE_APPLY);
     Matrix_RotateX(DEG_TO_RAD(GdfTune("trident.stance_pitch", 30.0f)), MTXMODE_APPLY);
     Matrix_RotateZ(DEG_TO_RAD(GdfTune("trident.stance_roll", 90.0f)), MTXMODE_APPLY);
@@ -15057,7 +15063,7 @@ static void BossGanon_Player_TridentHand(BossGanon* this, Vec3s* rot) {
 
     Matrix_Get(&parent);
     Matrix_Push();
-    BossGanon_Player_TridentStanceRot(this);
+    BossGanon_Player_TridentStanceRot(this, MTXMODE_NEW);
     Matrix_RotateX(M_PI, MTXMODE_APPLY);
     Matrix_Get(&want);
     Matrix_Pop();
@@ -15091,6 +15097,34 @@ static void BossGanon_Player_TridentHand(BossGanon* this, Vec3s* rot) {
         }
     }
     Matrix_MtxFToZYXRotS(&local, rot, 0);
+}
+
+// Every limb of his, by name, for the pose keys: [x, y, z] degrees added to the limb's own rotation (the axes are the
+// limb's own, as his animations turn it)
+static const char* sGdfPoseLimbNames[26] = {
+    NULL,         "root",       "chest",      "l_shoulder", "l_upper_arm", "l_forearm", "l_hand",
+    "r_shoulder", "r_upper_arm", "r_forearm", "r_hand",     "neck",        "head",      "jaw",
+    "face",       "hair_1",     "hair_2",     "hair_3",     "head_top",    "pelvis",    "l_thigh",
+    "l_shin",     "l_foot",     "r_thigh",    "r_shin",     "r_foot",
+};
+
+static void BossGanon_Player_PoseKeys(BossGanon* this, s32 limbIndex, Vec3s* rot) {
+    static const char* sPrefix[2] = { "pose.", "trident.pose." };
+    char key[48];
+    s32 p;
+
+    if ((limbIndex < 1) || (limbIndex > 25)) {
+        return;
+    }
+    for (p = 0; p < 2; p++) {
+        if ((p == 1) && !BossGanon_Player_TridentHeld(this)) {
+            break;
+        }
+        snprintf(key, sizeof(key), "%s%s", sPrefix[p], sGdfPoseLimbNames[limbIndex]);
+        rot->x += (s16)(GdfTuneAt(key, 0, 0.0f) * (0x8000 / 180.0f));
+        rot->y += (s16)(GdfTuneAt(key, 1, 0.0f) * (0x8000 / 180.0f));
+        rot->z += (s16)(GdfTuneAt(key, 2, 0.0f) * (0x8000 / 180.0f));
+    }
 }
 
 // From the hand matrix (captured in the limb callback) to the sword's own frame
@@ -15203,7 +15237,18 @@ static void BossGanon_Player_DrawSword(BossGanon* this, PlayState* play) {
                     // Drawn, held as Volga holds his spear (the user's numbers, 2 Dec 2026): his arm back, one-handed
                     // up toward the prongs, the shaft across his side. The same standing, walking and running. His
                     // hand is turned to it (BossGanon_Player_TridentHand), so it's drawn from his fist
-                    BossGanon_Player_SwordFrame(&this->playerRightHandMtx, GdfTune("trident.stance_grip", 1300.0f));
+                    if (GdfTune("trident.hand_solve", 0.0f) != 0.0f) {
+                        BossGanon_Player_SwordFrame(&this->playerRightHandMtx, GdfTune("trident.stance_grip", 1300.0f));
+                    } else {
+                        // (his hand left as it is, the trident set by his body at his fist: the hand's turned by the
+                        // trident.pose.r_hand key instead, which bent his wrist when solved)
+                        Matrix_Put(&this->playerRightHandMtx);
+                        Matrix_MultVec3f(&sGrip, &grip);
+                        Matrix_Translate(grip.x, grip.y, grip.z, MTXMODE_NEW);
+                        BossGanon_Player_TridentStanceRot(this, MTXMODE_APPLY);
+                        Matrix_Scale(scale, scale, scale, MTXMODE_APPLY);
+                        Matrix_Translate(0.0f, 0.0f, -GdfTune("trident.stance_grip", 1300.0f), MTXMODE_APPLY);
+                    }
                 } else {
                     // Put away: level and straight ahead in his still left fist, held at the middle of the shaft
                     Matrix_Put(&this->playerLeftHandMtx);
