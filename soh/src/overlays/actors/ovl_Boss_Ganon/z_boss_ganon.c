@@ -987,7 +987,7 @@ static void BossGanon_Player_UpdateCloak(BossGanon* this) {
             BossGanon_Player_CapeBody();
             sCape->capsules = sGdfCapeBody;
             sCape->capsuleCount = GDF_CAPE_BODY;
-            sCape->capsuleFirstJoint = (s16)GdfTune("cape.body_from_joint", 2.0f);
+            sCape->capsuleFirstJoint = (s16)GdfTune("cape.body_from_joint", 1.0f);
         } else {
             sCape->capsules = NULL;
         }

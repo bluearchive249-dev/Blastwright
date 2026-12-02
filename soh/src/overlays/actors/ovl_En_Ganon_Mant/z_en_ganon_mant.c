@@ -515,15 +515,40 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
                     f32 dz;
                     f32 d;
 
+                    f32 mx = (pos->x + x) * 0.5f; // (halfway from where it was: a step through him counts too)
+                    f32 my = (pos->y + y) * 0.5f;
+                    f32 mz = (pos->z + z) * 0.5f;
+                    f32 mt = 0.0f;
+                    s32 crossed;
+
                     if (len2 > 0.0001f) {
                         t = ((pos->x - cap->a.x) * abx + (pos->y - cap->a.y) * aby + (pos->z - cap->a.z) * abz) / len2;
                         t = CLAMP(t, 0.0f, 1.0f);
+                        mt = ((mx - cap->a.x) * abx + (my - cap->a.y) * aby + (mz - cap->a.z) * abz) / len2;
+                        mt = CLAMP(mt, 0.0f, 1.0f);
                     }
                     dx = pos->x - (cap->a.x + abx * t);
                     dy = pos->y - (cap->a.y + aby * t);
                     dz = pos->z - (cap->a.z + abz * t);
                     d = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
-                    if (d < cap->r) {
+                    crossed = (SQ(mx - (cap->a.x + abx * mt)) + SQ(my - (cap->a.y + aby * mt)) +
+                               SQ(mz - (cap->a.z + abz * mt))) < SQ(cap->r);
+                    if ((d < cap->r) || crossed) {
+                        // SoH: out on the side it came from, not the nearest: the wind can't push it through him and
+                        // out of his front (only round him, the way cloth goes)
+                        {
+                            f32 ox = x - (cap->a.x + abx * t);
+                            f32 oy = y - (cap->a.y + aby * t);
+                            f32 oz = z - (cap->a.z + abz * t);
+                            f32 od = sqrtf(SQ(ox) + SQ(oy) + SQ(oz));
+
+                            if (od > cap->r * 0.5f) {
+                                dx = ox;
+                                dy = oy;
+                                dz = oz;
+                                d = od;
+                            }
+                        }
                         if (d < 0.001f) {
                             // (right on the bone: out the way the strand hangs from its root)
                             dx = pos->x - root->x;
