@@ -2045,18 +2045,10 @@ void EnGanonMant_DrawCloak(PlayState* play, EnGanonMant* this) {
     // modification of vertices as they are being drawn
     // SoH: the cloth itself moves at the display's frame rate (60 fps and above): its simulation runs at the game's 20,
     // and each frame drawn in between blends its vertices from the last pose to this one (cape.smooth 0: in 20 fps steps)
-    if (GdfTune("cape.smooth", 1.0f) != 0.0f) {
-        Vtx* cur = NULL;
-
-        if (this->ownVertices && (EnGanonMant_GetOwnVertices(this) != NULL)) {
-            cur = EnGanonMant_GetOwnVertices(this);
-        } else {
-            cur = ResourceMgr_LoadVtxByName(
-                SEGMENTED_TO_VIRTUAL((this->frameTimer % 2 != 0) ? gMant1Vtx : gMant2Vtx));
-        }
-        if (cur != NULL) {
-            FrameInterpolation_RecordSkinnedLimb(this, cur, GANON_MANT_NUM_VTX);
-        }
+    // (Only his own capes, whose vertices are his own for good: the blending writes them between frames, even on the
+    // frame the scene changes, and a cape on the game's shared vertices would have it writing to a freed resource)
+    if (this->ownVertices && (GdfTune("cape.smooth", 1.0f) != 0.0f) && (EnGanonMant_GetOwnVertices(this) != NULL)) {
+        FrameInterpolation_RecordSkinnedLimb(this, EnGanonMant_GetOwnVertices(this), GANON_MANT_NUM_VTX);
     }
     if (this->ownVertices && (EnGanonMant_GetOwnVertices(this) != NULL)) {
         gSPSegment(POLY_OPA_DISP++, 0x0C, EnGanonMant_GetOwnVertices(this));
