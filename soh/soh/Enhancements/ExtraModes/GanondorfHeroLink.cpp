@@ -89,6 +89,8 @@ struct HeroState {
     s16 closeT = 0;     // frames Ganondorf has been right on him
     // His own arts: the four-fold thrust, the Master Sword's beam, the Longshot up to Ganondorf
     s16 specialCd = 240;
+    u8 melee = 0;       // up close: 0 coming in, 1 his combo, 2 stepping round
+    s16 meleeT = 0, combo = 0;
     s16 hurtT = 0;      // frames he flashes red, struck (Dark Link's dodges make him untouchable too, but unhurt)
     s16 pierceT = 0;    // frames one of them strikes Ganondorf even in the air
     Vec3f from = {}, to = {}; // a thrust's line
@@ -1423,33 +1425,68 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
         }
     }
     if (GanondorfAloft()) {
+        sH.melee = 0;
         KeepToEdge(play, hero, input);
         return;
     }
-    // Ganondorf on the floor: he closes in. (Dark Link's own fencing only mirrors the player's moves, so with
-    // Ganondorf standing still he'd stand still too, out of reach, and never strike.) Straight in from afar, then
-    // circling in to his sword's reach
-    if (ready && (sH.spin == 0) && (d > GdfTune("hero.sword_range", 100.0f) * GdfTune("hero.close_in", 0.8f))) {
-        s16 to = hero->actor.yawTowardsPlayer;
+    // Ganondorf on the floor: the Hero fights him himself. (Dark Link's own fencing is made for a foe his own size: it
+    // backflips away whenever it's within 70 and only swings with the foe facing it, so against Ganondorf it ran up and
+    // back and hardly struck.) In to his sword's reach, a combo of two to four slashes, a step round to one side, and in
+    // again
+    {
+        f32 reach = GdfTune("hero.sword_range", 100.0f);
 
-        if (d < 220.0f) {
-            if (--sH.strafe <= -90) {
-                sH.strafe = 90;
-            }
-            to += (s16)((sH.strafe > 0) ? 0x1400 : -0x1400); // (in at an angle, round his guard)
+        // (none of Dark Link's own buttons: no backflips, no guard; Z held, facing him)
+        if (sH.spin == 0) {
+            input->cur.button = BTN_Z;
+            input->press.button = 0;
         }
         hero->actor.shape.rot.y = hero->actor.yawTowardsPlayer;
-        SetStick(play, input, to, (d > 250.0f) ? 127.0f : GdfTune("hero.close_in_speed", 90.0f));
-        input->cur.button |= BTN_Z; // (facing him as he comes)
-    }
-    // Up close he presses the attack: slashes, and combos as he keeps at it
-    if (ready && (sH.spin == 0) && (d < GdfTune("hero.sword_range", 100.0f)) &&
-        (Rand_ZeroOne() < GdfTune("hero.sword_chance", 0.2f))) {
-        hero->actor.world.rot.y = hero->actor.shape.rot.y = hero->actor.yawTowardsPlayer;
-        input->cur.button |= BTN_B;
-        input->press.button |= BTN_B;
-        input->prev.button &= (u16)~BTN_B;
-        return;
+        if (sH.spin == 0) {
+            switch (sH.melee) {
+                case 0: // in
+                    if (d > reach * GdfTune("hero.close_in", 0.8f)) {
+                        s16 to = hero->actor.yawTowardsPlayer;
+
+                        if (d < 220.0f) {
+                            to += (s16)((sH.strafe > 0) ? 0x1400 : -0x1400); // (in at an angle, round his guard)
+                        }
+                        SetStick(play, input, to, (d > 250.0f) ? 127.0f : GdfTune("hero.close_in_speed", 90.0f));
+                    } else {
+                        input->cur.stick_x = input->cur.stick_y = 0;
+                        PadUtils_UpdateRelXY(input);
+                        sH.melee = 1;
+                        sH.meleeT = 0;
+                        sH.combo = (s16)(2 + (s32)Rand_ZeroFloat(2.99f));
+                    }
+                    break;
+                case 1: // the combo
+                    input->cur.stick_x = input->cur.stick_y = 0;
+                    PadUtils_UpdateRelXY(input);
+                    if (ready && ((sH.meleeT % (s16)Tune("hero.combo_gap", 9.0f, 3, 60)) == 0)) {
+                        input->cur.button |= BTN_B;
+                        input->press.button |= BTN_B;
+                        input->prev.button &= (u16)~BTN_B;
+                        sH.combo--;
+                    }
+                    sH.meleeT++;
+                    if ((sH.combo <= 0) && ready) {
+                        sH.melee = 2;
+                        sH.meleeT = (s16)(10 + Rand_ZeroFloat(14.0f));
+                        sH.strafe = (Rand_ZeroOne() < 0.5f) ? 60 : -60;
+                    } else if (d > reach * 1.6f) {
+                        sH.melee = 0; // (he got away)
+                    }
+                    break;
+                default: // a step round to one side, then in again
+                    SetStick(play, input, (s16)(hero->actor.yawTowardsPlayer + ((sH.strafe > 0) ? 0x5000 : -0x5000)),
+                             GdfTune("hero.step_speed", 80.0f));
+                    if (--sH.meleeT <= 0) {
+                        sH.melee = 0;
+                    }
+                    break;
+            }
+        }
     }
     SwordArts(play, hero, input, ready);
 }
