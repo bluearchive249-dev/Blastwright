@@ -856,6 +856,11 @@ static void KaleidoScope_DrawEquipmentImpl(PlayState* play) {
 
             int itemId = ITEM_SWORD_KOKIRI + temp;
             bool age_restricted = !CHECK_AGE_REQ_ITEM(itemId);
+            // (SoH: "Play as Ganondorf": he's a grown man at any age, so his mantles (the tunics) aren't greyed out
+            // as "young" Ganondorf either, as they can be worn: CHECK_AGE_REQ_EQUIP)
+            if ((i == EQUIP_TYPE_TUNIC) && BossGanon_Player_IsSoloGanondorf()) {
+                age_restricted = false;
+            }
             if (age_restricted) {
                 gDPSetGrayscaleColor(POLY_OPA_DISP++, 109, 109, 109, 255);
                 gSPGrayscale(POLY_OPA_DISP++, true);
