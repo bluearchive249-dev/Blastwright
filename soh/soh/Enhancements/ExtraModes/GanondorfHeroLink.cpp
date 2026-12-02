@@ -89,6 +89,7 @@ struct HeroState {
     s16 closeT = 0;     // frames Ganondorf has been right on him
     // His own arts: the four-fold thrust, the Master Sword's beam, the Longshot up to Ganondorf
     s16 specialCd = 240;
+    s16 hurtT = 0;      // frames he flashes red, struck (Dark Link's dodges make him untouchable too, but unhurt)
     s16 pierceT = 0;    // frames one of them strikes Ganondorf even in the air
     Vec3f from = {}, to = {}; // a thrust's line
     bool struck = false;
@@ -1457,6 +1458,9 @@ extern "C" s32 GdfHero_TakeHit(Player* hero, PlayState* play) {
         return false;
     }
     hero->actor.colChkInfo.damage = (u8)dmg;
+    if (dmg > 0) {
+        sH.hurtT = 20;
+    }
     return true;
 }
 
@@ -1564,8 +1568,9 @@ extern "C" void GdfHero_Draw(Player* hero, PlayState* play) {
     OPEN_DISPS(play->state.gfxCtx);
     func_80093C80(play);
     Gfx_SetupDL_25Xlu(play->state.gfxCtx);
-    if (hero->invincibilityTimer > 0) {
-        hero->damageFlickerAnimCounter = (u8)(hero->damageFlickerAnimCounter + CLAMP(50 - hero->invincibilityTimer, 8, 40));
+    if (sH.hurtT > 0) {
+        sH.hurtT--;
+        hero->damageFlickerAnimCounter = (u8)(hero->damageFlickerAnimCounter + CLAMP(30 + sH.hurtT, 8, 40));
         POLY_OPA_DISP = Gfx_SetFog2(POLY_OPA_DISP, 255, 0, 0, 0, 0,
                                     4000 - (s32)(Math_CosS(hero->damageFlickerAnimCounter * 256) * 2000.0f));
         fog = true;
