@@ -16802,6 +16802,175 @@ void BossGanon_Player_Downed(BossGanon* this, PlayState* play) {
     }
 }
 
+// ---- Struck by the Hero's Light Arrow ----
+// The game's own light show, on him: the arrow's light gathers into him in rays and bursts, he hangs there shocked
+// and glowing, then sinks slowly to the floor, lands, and kneels there panting with the light still crackling over
+// him, open to the Master Sword, until he gets up again (the game's BossGanon_Vulnerable, his way)
+void PlayAsGanondorf_StartLevitating(void);
+static s16 sGdfLightStunT = 0;     // frames he stays down (from the Hero: BossGanon_Player_StartLightStun)
+static u8 sGdfLightStunNew = false; // just struck: start it
+void BossGanon_Player_LightStun(BossGanon* this, PlayState* play);
+
+void BossGanon_Player_StartLightStun(s16 frames) {
+    sGdfLightStunT = frames;
+    sGdfLightStunNew = true;
+}
+
+s32 BossGanon_Player_LightStunned(void) {
+    return (sPlayerGanondorf != NULL) && (sPlayerGanondorf->actionFunc == BossGanon_Player_LightStun);
+}
+
+static void BossGanon_Player_SetupLightStun(BossGanon* this, PlayState* play) {
+    s16 i;
+
+    BossGanon_SetAnimationObject(this, play, OBJECT_GANON_ANIME1);
+    BossGanon_Player_CancelMagic(this);
+    this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfLightArrowHitAnim);
+    Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfLightArrowHitAnim, 0.0f);
+    sCape->attachRightArmTimer = sCape->attachLeftArmTimer = 0;
+    this->actionFunc = BossGanon_Player_LightStun;
+    this->actor.velocity.x = this->actor.velocity.y = this->actor.velocity.z = 0.0f;
+    this->unk_1C2 = 0;
+    this->unk_1A4 = 0; // (the glow's own timeline)
+    sCape->backPush = -4.0f;
+    sCape->backSwayMagnitude = 0.75f;
+    sCape->sideSwayMagnitude = -3.0f;
+    sCape->minDist = 20.0f;
+    // The arrow's light, in rays that swirl in and gather in his chest (the first to reach him bursts)
+    for (i = 0; i < (s16)GdfTune("hero.light_rays", 10.0f); i++) {
+        Actor_SpawnAsChild(&play->actorCtx, &this->actor, play, ACTOR_BOSS_GANON, this->unk_1FC.x, this->unk_1FC.y,
+                           this->unk_1FC.z, Rand_CenteredFloat(0x8000),
+                           (s16)Rand_CenteredFloat(0x8000) + this->actor.shape.rot.y + 0x8000, 0, 0xC8 + i);
+    }
+    BossGanon_Player_Say(&this->actor, NA_SE_EN_GANON_DAMAGE2);
+}
+
+void BossGanon_Player_LightStun(BossGanon* this, PlayState* play) {
+    Player* player = GET_PLAYER(play);
+    f32 floorY = this->playerFloorY;
+    s16 i;
+
+    SkelAnime_Update(&this->skelAnime);
+    // (held where he was struck)
+    player->linearVelocity = 0.0f;
+    if (sGdfLightStunT > 0) {
+        sGdfLightStunT--;
+    }
+    // The light on him: a glow that swells, flickers out, and comes back to crackle over him while he's down
+    if (this->unk_1A4 < 0x28) {
+        Math_ApproachF(&this->unk_508, 4.0f, 0.1f, 0.1f);
+    } else if (this->unk_1A4 < 0x37) {
+        Math_ApproachF(&this->unk_508, 0.0f, 1.0f, 0.5f);
+    } else {
+        Math_ApproachF(&this->unk_508, 5.0f, 0.1f, 0.15f);
+        this->shockGlow = true;
+    }
+    if ((this->unk_1C2 <= 4) && ((this->unk_1A2 % (s16)GdfTune("hero.light_shock_every", 12.0f)) == 0)) {
+        BossGanonEff_SpawnShock(play, 1000.0f, GDF_SHOCK_DORF_YELLOW);
+        for (i = 1; i < 15; i++) {
+            this->unk_4E4[i] = MAX(this->unk_4E4[i], 20);
+        }
+        this->unk_2E6 = MAX(this->unk_2E6, 20);
+    }
+    // Struck by the sword while he's down: he takes it where he is (no getting up to stagger)
+    if ((player->invincibilityTimer > 0) && (this->playerPrevInvincibilityTimer <= 0)) {
+        this->unk_1A6 = 15;
+        BossGanon_Player_Say(&this->actor, NA_SE_EN_GANON_DAMAGE1);
+    }
+
+    switch (this->unk_1C2) {
+        case 0: // the arrow's light hits him, in the air
+            if (Animation_OnFrame(&this->skelAnime, this->fwork[GDF_FWORK_1])) {
+                this->unk_1C2 = 1;
+                this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfLightEnergyHitAnim);
+                Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfLightEnergyHitAnim, 0.0f);
+            }
+            break;
+        case 1: // shaken by it
+            if (Animation_OnFrame(&this->skelAnime, this->fwork[GDF_FWORK_1])) {
+                this->unk_1C2 = 2;
+                this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfDownedAnim);
+                Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfDownedAnim, 0.0f);
+            }
+            break;
+        case 2: // sinking slowly to the floor
+            sCape->minDist = 0.0f;
+            this->actor.velocity.y -= GdfTune("hero.light_fall", 0.3f);
+            this->actor.world.pos.y += this->actor.velocity.y;
+            if (this->actor.world.pos.y < (floorY + 40.0f)) {
+                this->actor.world.pos.y = floorY + 40.0f;
+                this->actor.velocity.y = 0.0f;
+                this->unk_1C2 = 3;
+                this->unk_19F = 1; // (dust as he lands)
+                this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfLandAnim);
+                Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfLandAnim, 0.0f);
+            }
+            break;
+        case 3: // landed
+            this->actor.world.pos.y = floorY + 40.0f;
+            if (Animation_OnFrame(&this->skelAnime, this->fwork[GDF_FWORK_1])) {
+                this->unk_1C2 = 4;
+                this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfVulnerableAnim);
+                Animation_MorphToLoop(&this->skelAnime, &gGanondorfVulnerableAnim, 0.0f);
+            }
+            break;
+        case 4: // down, panting
+            this->actor.world.pos.y = floorY + 40.0f;
+            if (Animation_OnFrame(&this->skelAnime, 5.0f)) {
+                BossGanon_Player_Say(&this->actor, NA_SE_EN_GANON_DOWN);
+            }
+            if (sGdfLightStunT <= 0) {
+                this->unk_1C2 = 5;
+                this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfGetUp1Anim);
+                Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfGetUp1Anim, 0.0f);
+            }
+            break;
+        case 5: // the light shaken off as he rises
+            this->actor.world.pos.y = floorY + 40.0f;
+            BossGanonEff_SpawnShock(play, 1000.0f, GDF_SHOCK_DORF_YELLOW);
+            if (Animation_OnFrame(&this->skelAnime, this->fwork[GDF_FWORK_1])) {
+                this->unk_1C2 = 6;
+                this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfGetUp2Anim);
+                Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfGetUp2Anim, 0.0f);
+                sCape->minDist = 20.0f;
+                this->unk_19F = 1;
+            }
+            break;
+        case 6: // rising back into the air, as the game's Ganondorf does
+            Math_ApproachF(&this->actor.world.pos.y, floorY + GdfTune("hero.light_rise_height", 160.0f), 0.1f, 1000.0f);
+            if (Animation_OnFrame(&this->skelAnime, this->fwork[GDF_FWORK_1])) {
+                this->unk_1C2 = 7;
+                this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfGetUp3Anim);
+                Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfGetUp3Anim, 0.0f);
+                SkelAnime_Update(&this->skelAnime);
+                sCape->attachShouldersTimer = 18.0f;
+                Audio_PlayActorSound2(&this->actor, NA_SE_EV_GANON_MANTLE);
+                BossGanon_Player_Say(&this->actor, NA_SE_EN_GANON_THROW); // "Hah!"
+                // (Link up with him: he goes on levitating from here)
+                PlayAsGanondorf_StartLevitating();
+            }
+            break;
+        default: // his cape thrown back, the last of the light flung off him in sparks
+            Math_ApproachF(&this->actor.world.pos.y,
+                           player->actor.world.pos.y + BossGanon_Player_GetHeightAboveLink(this), 0.05f, 30.0f);
+            if (Animation_OnFrame(&this->skelAnime, 7.0f)) {
+                for (i = 0; i < 100; i++) {
+                    Vec3f vel = { Rand_CenteredFloat(25.0f), Rand_CenteredFloat(25.0f), Rand_CenteredFloat(25.0f) };
+
+                    BossGanonEff_SpawnSparkle(play, &this->unk_1FC, &vel, &sZeroVec, Rand_ZeroFloat(200.0f) + 500.0f,
+                                              0x14);
+                }
+                Audio_PlayActorSound2(&this->actor, NA_SE_PL_WALK_WATER2);
+            }
+            if (Animation_OnFrame(&this->skelAnime, this->fwork[GDF_FWORK_1])) {
+                this->unk_508 = 0.0f;
+                BossGanon_Player_Say(&this->actor, NA_SE_EN_GANON_LAUGH); // (a chuckle)
+                BossGanon_Player_SetupFloat(this, play);
+            }
+            break;
+    }
+}
+
 static void BossGanon_Player_Update_Impl(Actor* thisx, PlayState* play) {
     BossGanon* this = (BossGanon*)thisx;
     Player* player = GET_PLAYER(play);
@@ -17000,8 +17169,11 @@ static void BossGanon_Player_Update_Impl(Actor* thisx, PlayState* play) {
         if (this->actionFunc != BossGanon_Player_Downed) {
             BossGanon_Player_SetupDowned(this, play);
         }
+    } else if (sGdfLightStunNew) {
+        sGdfLightStunNew = false;
+        BossGanon_Player_SetupLightStun(this, play);
     } else if ((player->invincibilityTimer > 0) && (this->playerPrevInvincibilityTimer <= 0) &&
-               (this->actionFunc != BossGanon_Player_Downed)) {
+               (this->actionFunc != BossGanon_Player_Downed) && (this->actionFunc != BossGanon_Player_LightStun)) {
         BossGanon_Player_SetupHurt(this, play);
     }
 

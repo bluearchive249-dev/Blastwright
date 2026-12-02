@@ -35,10 +35,13 @@ Actor* BossGanon_HeroIncomingBall(PlayState* play, Actor* hero, f32 range, s32* 
 void BossGanon_Player_HeroIntroSet(PlayState* play, s32 phase);
 void PlayAsGanondorf_StartLevitating(void);
 void BossGanon_Player_CsStagger(s16 frames);
+void BossGanon_Player_StartLightStun(s16 frames);
 s32 PlayAsGanondorf_IsLevitating(void);
 void PlayAsGanondorf_KnockOutOfAir(void);
 void BossGanon_HeroReturnBall(PlayState* play, Actor* ball);
 }
+
+static void StunGanondorf(PlayState* play, bool light);
 
 namespace {
 
@@ -585,7 +588,7 @@ void LightArrowsReach(PlayState* play) {
         if ((a->params == ARROW_LIGHT) && Classic()) {
             EffectSsHitMark_SpawnFixedScale(play, 3, &chest);
             Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
-            GdfHero_StunGanondorf(play);
+            StunGanondorf(play, true);
             Actor_Kill(a);
             a = nullptr;
         }
@@ -1079,19 +1082,33 @@ extern "C" s32 GdfHero_ShieldsGanondorf(PlayState* play) {
     return (play != nullptr) && ((u32)(play->gameplayFrames - sH.seenFrame) < 3) && sH.engaged && GanondorfAloft();
 }
 
-extern "C" void GdfHero_StunGanondorf(PlayState* play) {
+// Stunned: by a rally he loses or his own Big Magic, down on his knees once he lands; by a Light Arrow, the game's
+// light show on him as he sinks to the floor (BossGanon_Player_LightStun), down for longer
+static void StunGanondorf(PlayState* play, bool light) {
     Player* player = GET_PLAYER(play);
     Vec3f chest = player->actor.world.pos;
 
     if (!Classic() || (sH.stunT > 0)) {
         return;
     }
-    sH.stunT = (s16)Tune("hero.stun_frames", 170.0f, 20, 2000);
     chest.y += 60.0f;
     EffectSsHitMark_SpawnFixedScale(play, 3, &chest);
-    Audio_PlayActorSound2(&player->actor, NA_SE_EN_GANON_DAMAGE2);
     PlayAsGanondorf_KnockOutOfAir();
+    if (light && (Tune("hero.light_show", 1.0f, 0, 1) != 0)) {
+        s16 down = (s16)Tune("hero.light_stun_frames", 90.0f, 10, 2000); // (panting on the floor)
+
+        // (the Hero's window: the fall, the time down, and the rise)
+        sH.stunT = (s16)(down + Tune("hero.light_stun_extra", 100.0f, 0, 2000));
+        BossGanon_Player_StartLightStun(down);
+        return;
+    }
+    sH.stunT = (s16)Tune("hero.stun_frames", 170.0f, 20, 2000);
+    Audio_PlayActorSound2(&player->actor, NA_SE_EN_GANON_DAMAGE2);
     BossGanon_Player_CsStagger(sH.stunT); // (down on his knees once he lands)
+}
+
+extern "C" void GdfHero_StunGanondorf(PlayState* play) {
+    StunGanondorf(play, false);
 }
 
 extern "C" s32 GdfHero_IntroRunning(void) {
