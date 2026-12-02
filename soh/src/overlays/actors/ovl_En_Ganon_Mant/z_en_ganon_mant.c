@@ -407,6 +407,9 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
                 Vec3f gustOffset;
 
                 gravity += (this->windGravity - gravity) * this->wind;
+                // (and ripples up and down, a wave rolling from the collar to the hem, swelling further down)
+                gravity += this->windWave * this->wind * (i / (GANON_MANT_NUM_JOINTS - 1.0f)) *
+                           sinf(this->billowPhase * 1.1f - i * 0.6f + strandNum * 0.4f);
                 delta.x = this->windSide * this->wind * (i / (GANON_MANT_NUM_JOINTS - 1.0f));
                 delta.z = 0.0f;
                 Matrix_MultVec3f(&delta, &gustOffset);
