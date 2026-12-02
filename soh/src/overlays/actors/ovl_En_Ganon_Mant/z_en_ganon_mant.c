@@ -401,6 +401,18 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
 
             // Calculate position difference
             gravity = this->gravity;
+            // SoH: a wind through it (the player Ganondorf's trident stance): it holds the cloth up and gusts it side
+            // to side, more the further down
+            if (this->wind > 0.0f) {
+                Vec3f gustOffset;
+
+                gravity += (this->windGravity - gravity) * this->wind;
+                delta.x = this->windSide * this->wind * (i / (GANON_MANT_NUM_JOINTS - 1.0f));
+                delta.z = 0.0f;
+                Matrix_MultVec3f(&delta, &gustOffset);
+                sideSwayOffset.x += gustOffset.x;
+                sideSwayOffset.z += gustOffset.z;
+            }
             x = ((pos->x + vel->x) - (pos - 1)->x) + (backSwayOffset.x + sideSwayOffset.x);
             y = ((pos->y + vel->y) - (pos - 1)->y) + gravity;
             z = ((pos->z + vel->z) - (pos - 1)->z) + (backSwayOffset.z + sideSwayOffset.z);

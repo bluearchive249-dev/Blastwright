@@ -142,6 +142,8 @@ static s16 sGdfBreakTimer = 0; // kicking in a locked door, bars or a grate
 static Actor* sGdfBreakTarget = NULL;
 static s16 sGdfBreakYaw;        // the way to it (he turns to it as he steps in)
 static u8 sGdfTridentWhirring = false; // its flying sound is playing
+static f32 sGdfTridentWind = 0.0f;      // the trident stance's wind in his cape (0 still, 1 full)
+static u8 sGdfTridentStance = false;    // he holds his trident drawn (set each frame by his update)
 void EnGanonMant_SetWear(f32 wear);
 static s16 sGdfRoamHold = 0;     // frames left to leave him standing on his own where he is (the Door of Time)
 static const Vec3s sGdfClipSwdKick[53][13];
@@ -661,6 +663,22 @@ static void BossGanon_Player_UpdateCloak(BossGanon* this) {
                                                                              : 1.0f);
         Math_ApproachF(&sCape->billow, GDF_CAPE_BILLOW * go, 0.2f, 0.3f);
         sCape->billowPhase += 0.18f + 0.22f * go;
+
+        // The trident stance: a wind that never stops. His cape streams out behind him and flutters there, in gusts,
+        // never falling back to the ground while he holds it
+        Math_ApproachF(&sGdfTridentWind,
+                       (sGdfTridentStance && !cloak) ? 1.0f : 0.0f,
+                       1.0f, 0.05f);
+        sCape->wind = sGdfTridentWind;
+        if (sGdfTridentWind > 0.0f) {
+            f32 t = (f32)this->unk_1A2; // (his frame count)
+            f32 gust = 1.0f + 0.35f * sinf(t * 0.071f) + 0.2f * sinf(t * 0.23f + 1.3f) + 0.1f * sinf(t * 0.61f);
+
+            sCape->billow = MAX(sCape->billow, GdfTune("trident.cape_billow", 5.5f) * gust * sGdfTridentWind);
+            sCape->billowPhase += GdfTune("trident.cape_flutter", 0.35f) * sGdfTridentWind;
+            sCape->windGravity = GdfTune("trident.cape_gravity", -0.4f);
+            sCape->windSide = GdfTune("trident.cape_side", 1.5f) * sinf(t * 0.17f) * gust;
+        }
         if (sCape->billowPhase > 2.0f * M_PI * 100.0f) {
             sCape->billowPhase -= 2.0f * M_PI * 100.0f;
         }
@@ -14817,9 +14835,13 @@ static void BossGanon_Player_ApplyTridentRun(BossGanon* this) {
         sGdfClipKeepArm = -1;
     }
     if (walk < 1.0f) {
+        // (his right arm keeps the stance's hold running too: the spear trailing low behind him, not carried out
+        // ahead, where a stumble would put it through him)
+        sGdfClipKeepArm = (sPlayerSwordState == GDF_SWORD_DRAWN) ? 1 : -1;
         BossGanon_Player_ApplyClip(this, sGdfClipRun, ARRAY_COUNT(sGdfClipRun),
                                    17.0f + phase * ARRAY_COUNT(sGdfClipRun), true,
                                    this->playerWalkWeight * (1.0f - walk), 1.0f);
+        sGdfClipKeepArm = -1;
     }
 }
 
@@ -15094,11 +15116,18 @@ static void BossGanon_Player_DrawSword(BossGanon* this, PlayState* play) {
                 Matrix_Translate(grip.x, grip.y, grip.z, MTXMODE_NEW);
                 Matrix_RotateY(BINANG_TO_RAD(this->actor.shape.rot.y), MTXMODE_APPLY);
                 if (!carried) {
-                    Matrix_RotateX(DEG_TO_RAD(32.0f), MTXMODE_APPLY);
+                    // Drawn, held as Volga holds his spear: one-handed and low at his side, the prongs trailing behind
+                    // him and down toward the ground, turned a little out from his body. The same standing, walking
+                    // and running (a spear carried point-first ahead would run him through if he fell)
+                    Matrix_RotateY(DEG_TO_RAD(GdfTune("trident.stance_yaw", -165.0f)), MTXMODE_APPLY);
+                    Matrix_RotateX(DEG_TO_RAD(GdfTune("trident.stance_pitch", 30.0f)), MTXMODE_APPLY);
+                    Matrix_RotateZ(DEG_TO_RAD(GdfTune("trident.stance_roll", 0.0f)), MTXMODE_APPLY);
                 }
                 Matrix_Scale(scale, scale, scale, MTXMODE_APPLY);
                 // Put away: level and straight ahead in his still left fist, held at the middle of the shaft
-                Matrix_Translate(0.0f, 0.0f, carried ? -GDF_TRIDENT_CARRY_GRIP_Z : -GDF_TRIDENT_GRIP_Z, MTXMODE_APPLY);
+                Matrix_Translate(0.0f, 0.0f,
+                                 carried ? -GDF_TRIDENT_CARRY_GRIP_Z : -GdfTune("trident.stance_grip", -1300.0f),
+                                 MTXMODE_APPLY);
                 if (carried) {
                     this->playerBladeValid = false;
                 } else {
@@ -16384,6 +16413,7 @@ static void BossGanon_Player_Update_Impl(Actor* thisx, PlayState* play) {
     this->actor.yawTowardsPlayer = this->playerAimYaw;
 
     sCape->gravity = -3.0f;
+    sGdfTridentStance = BossGanon_Player_HasTrident() && (sPlayerSwordState == GDF_SWORD_DRAWN);
     this->shockGlow = false;
     this->unk_1A2++;
     this->unk_1A4++;

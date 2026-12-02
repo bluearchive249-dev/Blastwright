@@ -78,6 +78,11 @@ typedef struct EnGanonMant {
     // SoH: cloths sewn on along this one's last strand, one after another (each one's first strand is the one before's
     // last), simulated and drawn by this one, so they're one piece of fabric
     struct EnGanonMant* linked[GANON_MANT_MAX_LINKED];
+    // SoH: a wind through the cloth (the player Ganondorf's trident stance): 0 none to 1 full, the gravity it leaves
+    // the cloth (nearly none: it streams and flutters, never settling), and a sideways gust
+    f32 wind;
+    f32 windGravity;
+    f32 windSide;
     s16 linkedCount;
     u8 isLinked; // sewn onto another (drawn by it)
     // SoH: the player-controlled Ganondorf's cape: its hem flared out wider than its top (outward push growing down the
