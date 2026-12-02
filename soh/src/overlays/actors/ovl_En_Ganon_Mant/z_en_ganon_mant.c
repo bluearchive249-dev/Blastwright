@@ -401,6 +401,14 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
 
             // Calculate position difference
             gravity = this->gravity;
+            // SoH: the weather's wind, blowing the cloth its way (more further down) and holding it up a little
+            if ((this->worldWindX != 0.0f) || (this->worldWindZ != 0.0f)) {
+                f32 down = i / (GANON_MANT_NUM_JOINTS - 1.0f);
+
+                sideSwayOffset.x += this->worldWindX * down;
+                sideSwayOffset.z += this->worldWindZ * down;
+                gravity += this->worldWindLift * down;
+            }
             // SoH: a wind through it (the player Ganondorf's trident stance): it holds the cloth up and gusts it side
             // to side, more the further down
             if (this->wind > 0.0f) {

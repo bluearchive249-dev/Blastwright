@@ -145,6 +145,56 @@ static u8 sGdfTridentWhirring = false; // its flying sound is playing
 static f32 sGdfTridentWind = 0.0f;      // the trident stance's wind in his cape (0 still, 1 full)
 static u8 sGdfTridentStance = false;    // he holds his trident drawn (set each frame by his update)
 static u8 sGdfCapeWindOn = false;       // the wind in his cape: the trident stance, and (cape_wind.*) his others
+extern PlayState* gPlayState;
+// The weather's wind (random, outdoors; next to none indoors): where it blows from now, how hard, and where it's going
+static f32 sGdfWeatherYaw = 0.0f;
+static f32 sGdfWeatherStr = 0.0f;
+static f32 sGdfWeatherYawTo = 0.0f;
+static f32 sGdfWeatherStrTo = 0.0f;
+static s16 sGdfWeatherTimer = 0;
+static s16 sGdfWeatherGust = 0;
+
+// A random wind for the weather: outdoors it wanders in direction and strength, now and then gusting; indoors next to
+// none. It blows his cape the world's way, on top of a stance's wind
+static void BossGanon_Player_UpdateWeather(EnGanonMant* cape) {
+    PlayState* play = gPlayState;
+    u8 outdoors;
+    f32 cap;
+    f32 push;
+
+    if ((play == NULL) || (cape == NULL)) {
+        return;
+    }
+    if (GdfTune("wind.random", 1.0f) == 0.0f) {
+        cape->worldWindX = cape->worldWindZ = cape->worldWindLift = 0.0f;
+        return;
+    }
+    outdoors = (play->skyboxId == SKYBOX_NORMAL_SKY) && !play->envCtx.skyboxDisabled;
+    cap = outdoors ? GdfTune("wind.outdoor", 1.0f) : GdfTune("wind.indoor", 0.08f);
+
+    // A new way and strength to drift toward, every few seconds
+    if (--sGdfWeatherTimer <= 0) {
+        sGdfWeatherTimer = (s16)(GdfTune("wind.change_frames", 120.0f) * (0.5f + Rand_ZeroOne()));
+        sGdfWeatherYawTo = sGdfWeatherYaw + Rand_CenteredFloat(GdfTune("wind.turn_deg", 120.0f)) * (M_PI / 180.0f);
+        sGdfWeatherStrTo = cap * (0.25f + 0.75f * Rand_ZeroOne());
+    }
+    // Gusts: a sudden strong blow, a second or so
+    if ((sGdfWeatherGust <= 0) && (Rand_ZeroOne() < GdfTune("wind.gust_chance", 0.006f))) {
+        sGdfWeatherGust = (s16)(15 + Rand_ZeroFloat(25.0f));
+    }
+    if (sGdfWeatherGust > 0) {
+        sGdfWeatherGust--;
+    }
+    Math_ApproachF(&sGdfWeatherYaw, sGdfWeatherYawTo, 0.03f, 0.02f);
+    Math_ApproachF(&sGdfWeatherStr, MIN(sGdfWeatherStrTo * ((sGdfWeatherGust > 0) ? GdfTune("wind.gust", 1.8f) : 1.0f), cap * 2.0f),
+                   0.06f, 0.05f);
+    // (and a flicker in it, never perfectly steady)
+    push = GdfTune("wind.push", 3.0f) * sGdfWeatherStr *
+           (1.0f + 0.25f * sinf((f32)play->gameplayFrames * 0.31f) + 0.15f * sinf((f32)play->gameplayFrames * 0.83f));
+    cape->worldWindX = sinf(sGdfWeatherYaw) * push;
+    cape->worldWindZ = cosf(sGdfWeatherYaw) * push;
+    cape->worldWindLift = GdfTune("wind.lift", 1.5f) * sGdfWeatherStr;
+}
 static s32 BossGanon_Player_TridentHeld(BossGanon* this);
 static void BossGanon_Player_TridentHand(BossGanon* this, Vec3s* rot);
 static void BossGanon_Player_TridentStanceRot(BossGanon* this, u8 mode);
@@ -678,6 +728,7 @@ static void BossGanon_Player_UpdateCloak(BossGanon* this) {
         if (!cloak && !BossGanon_Player_ZoraLook() && !BossGanon_Player_GoronLook()) {
             sCape->hemFlare *= 1.0f + GdfTune("cape.hem_extra", 1.0f);
         }
+        BossGanon_Player_UpdateWeather(sCape);
         sCape->wind = sGdfTridentWind;
         if (sGdfTridentWind > 0.0f) {
             f32 t = (f32)this->unk_1A2; // (his frame count)

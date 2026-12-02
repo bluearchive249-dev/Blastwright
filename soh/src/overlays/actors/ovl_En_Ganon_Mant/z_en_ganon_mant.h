@@ -84,6 +84,11 @@ typedef struct EnGanonMant {
     f32 windGravity;
     f32 windSide;
     f32 windWave; // its up and down ripple (a wave rolling down it, as the billow rolls out behind)
+    // SoH: the weather's wind (the player Ganondorf's random wind): a push in the world's own directions, and how much
+    // it holds the cloth up
+    f32 worldWindX;
+    f32 worldWindZ;
+    f32 worldWindLift;
     s16 linkedCount;
     u8 isLinked; // sewn onto another (drawn by it)
     // SoH: the player-controlled Ganondorf's cape: its hem flared out wider than its top (outward push growing down the
