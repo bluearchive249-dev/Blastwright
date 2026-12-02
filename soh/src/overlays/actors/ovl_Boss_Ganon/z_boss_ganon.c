@@ -7680,6 +7680,7 @@ static void BossGanon_Player_UpdateRoam(BossGanon* this, PlayState* play);
 void BossGanon_Player_Brood(BossGanon* this, PlayState* play);
 void BossGanon_Player_Laugh(BossGanon* this, PlayState* play);
 void BossGanon_Player_SetupOrgan(BossGanon* this, PlayState* play);
+void BossGanon_Player_HeroIntro(BossGanon* this, PlayState* play);
 void BossGanon_Player_Organ(BossGanon* this, PlayState* play);
 void BossGanon_Player_SetupDarkAura(BossGanon* this, PlayState* play);
 void BossGanon_Player_Ride(BossGanon* this, PlayState* play);
@@ -16568,7 +16569,8 @@ static void BossGanon_Player_Update_Impl(Actor* thisx, PlayState* play) {
         // In fast (the morph into the action already smooths it); out over ~13 frames, longer than the 10-frame
         // morph back to his standing idle, so the floating root height never shows
         Math_ApproachF(&this->playerStandLegsWeight, standLegs ? 1.0f : 0.0f, 1.0f, standLegs ? 0.5f : 0.08f);
-        if ((this->actionFunc == BossGanon_Player_DarkAura) || (this->actionFunc == BossGanon_Player_Climb)) {
+        if ((this->actionFunc == BossGanon_Player_DarkAura) || (this->actionFunc == BossGanon_Player_Climb) ||
+            (this->actionFunc == BossGanon_Player_HeroIntro)) { // (seated at the organ: his own legs)
             this->playerStandLegsWeight = 0.0f;
         } else if (this->playerGrounded) {
             BossGanon_Player_StandLegs(this);
@@ -19516,6 +19518,67 @@ void BossGanon_Player_SetupOrgan(BossGanon* this, PlayState* play) {
 
     Animation_MorphToLoop(&this->skelAnime, &gGanondorfFloatAnim, -5.0f);
     Actor_RequestQuakeAndRumble(&this->actor, play, 6, 20);
+}
+
+// ---- The Hero's intro at the tower top (GanondorfHeroLink.cpp drives it) ----
+// The tower's own scene with the roles swapped: Ganondorf at the tower's organ, playing, as the Hero walks in; he stops,
+// stands, and (phase 3, back to his own floating) rises into the middle laughing
+static s32 sGdfHeroIntroPhase = -1;
+void BossGanon_Player_HeroIntro(BossGanon* this, PlayState* play);
+
+// phase 0 playing, 1 stopping, 2 standing up, 3 done (floating as usual); -1 ends it (the organ music stopped)
+void BossGanon_Player_HeroIntroSet(PlayState* play, s32 phase) {
+    BossGanon* this = sPlayerGanondorf;
+
+    if ((this == NULL) || (this->actor.update == NULL)) {
+        sGdfHeroIntroPhase = -1;
+        return;
+    }
+    if ((phase < 0) || (phase >= 3)) {
+        if ((this->actionFunc == BossGanon_Player_HeroIntro) || (sGdfHeroIntroPhase >= 0)) {
+            if (phase >= 3) {
+                BossGanon_Player_Say(&this->actor, NA_SE_EN_GANON_LAUGH);
+            }
+            BossGanon_Player_StopOrganMusic(this, play);
+            this->actor.shape.yOffset = 0.0f;
+            BossGanon_Player_SetupFloat(this, play);
+        }
+        sGdfHeroIntroPhase = -1;
+        return;
+    }
+    if ((this->actionFunc != BossGanon_Player_HeroIntro) || (phase != sGdfHeroIntroPhase)) {
+        BossGanon_SetAnimationObject(this, play, OBJECT_GANON_ANIME2);
+        switch (phase) {
+            case 0:
+                Animation_MorphToLoop(&this->skelAnime, &gGanondorfPlayOrganAnim, 0.0f);
+                BossGanon_Player_StartOrganMusic(this);
+                break;
+            case 1:
+                Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfStopPlayingOrganAnim, -5.0f);
+                break;
+            default:
+                Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfStandUpFromOrganAnim, -5.0f);
+                break;
+        }
+        this->actionFunc = BossGanon_Player_HeroIntro;
+        this->unk_1C2 = 0;
+    }
+    sGdfHeroIntroPhase = phase;
+}
+
+void BossGanon_Player_HeroIntro(BossGanon* this, PlayState* play) {
+    SkelAnime_Update(&this->skelAnime);
+    // On the tower organ's bench, his back to the room (the organ, its keys at -z, is the room's own)
+    this->actor.world.pos.x = 0.0f;
+    this->actor.world.pos.y = GDF_ORGAN_SEAT_HEIGHT;
+    this->actor.world.pos.z = -GDF_ORGAN_SEAT_DIST;
+    this->actor.shape.rot.y = this->actor.world.rot.y = 0x8000;
+    this->actor.yawTowardsPlayer = 0x8000;
+    Math_ApproachF(&this->actor.shape.yOffset, (sGdfHeroIntroPhase >= 2) ? 0.0f : -7000.0f, 0.3f, 700.0f);
+    sCape->backPush = -3.0f;
+    sCape->backSwayMagnitude = 0.25f;
+    sCape->sideSwayMagnitude = -3.0f;
+    sCape->minDist = 20.0f;
 }
 
 // Close-up camera while he plays: as if a phone were lying on the keys a little to his right, looking up at him

@@ -26,10 +26,13 @@ extern "C" {
 #include "objects/gameplay_keep/gameplay_keep.h"
 #include "GanondorfTuning.h"
 #include "GanondorfHeroLink.h"
+#include "GanondorfHeroTitle.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 extern PlayState* gPlayState;
 void Player_DrawGameplay(PlayState* play, Player* this_, s32 lod, Gfx* cullDList, OverrideLimbDrawOpa overrideLimbDraw);
 Actor* BossGanon_HeroIncomingBall(PlayState* play, Actor* hero, f32 range, s32* big);
+void BossGanon_Player_HeroIntroSet(PlayState* play, s32 phase);
+void PlayAsGanondorf_StartLevitating(void);
 void BossGanon_Player_CsStagger(s16 frames);
 s32 PlayAsGanondorf_IsLevitating(void);
 void PlayAsGanondorf_KnockOutOfAir(void);
@@ -558,6 +561,152 @@ void OnSpawnEntry(bool* should, va_list args) {
     sPendingScene = play->sceneNum;
 }
 
+// ---- The intro: the tower's own opening with the roles swapped ----
+// Ganondorf at the tower's organ, playing, seen as from his organ's close-up camera (the camera of his "ocarina")
+// but turned on the room behind him: the Hero walks in up the carpet and stops, "Hero of Time / Link". Ganondorf stops
+// playing, stands, and rises into the middle laughing, as the tower Ganondorf does; then the fight.
+struct HeroIntro {
+    bool active = false;
+    s16 t = 0;
+    s16 reachT = -1; // when the Hero stopped
+    s16 cam = 0;
+    Vec3f linkFrom, linkTo; // where Link (under Ganondorf) is held: the bench, then the middle
+};
+HeroIntro sIntro;
+
+Vec3f TuneVec(const char* key, f32 x, f32 y, f32 z) {
+    return { GdfTuneAt(key, 0, x), GdfTuneAt(key, 1, y), GdfTuneAt(key, 2, z) };
+}
+
+void StartIntro(PlayState* play) {
+    sIntro = HeroIntro();
+    sIntro.active = true;
+    sIntro.linkFrom = { 0.0f, 112.0f, -333.0f };
+    sIntro.linkTo = TuneVec("hero.intro_rise_to", 0.0f, 110.0f, -80.0f);
+    Player_SetCsAction(play, nullptr, 8); // (Link, and so Ganondorf, held for the scene)
+    BossGanon_Player_HeroIntroSet(play, 0);
+}
+
+void EndIntro(PlayState* play) {
+    if (sIntro.cam != 0) {
+        Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_ACTIVE);
+        Play_ClearCamera(play, sIntro.cam);
+        sIntro.cam = 0;
+    }
+    BossGanon_Player_HeroIntroSet(play, 3); // (floating as usual, if not already)
+    PlayAsGanondorf_StartLevitating();     // (aloft where he rose to)
+    Player_SetCsAction(play, nullptr, 7);
+    sIntro.active = false;
+}
+
+void ShowTitleCard(PlayState* play) {
+    TitleCardContext* tc = &play->actorCtx.titleCtx;
+
+    tc->texture = sGdfHeroTitleTex;
+    tc->isBossCard = true;
+    tc->hasTranslation = false;
+    tc->x = 160;
+    tc->y = 180;
+    tc->width = GDF_HERO_TITLE_W;
+    tc->height = GDF_HERO_TITLE_H;
+    tc->durationTimer = 80;
+    tc->delayTimer = 0;
+}
+
+// A frame of it, from the Hero's update (true while it runs: he's the scene's, not the fight's)
+bool IntroFrame(PlayState* play, Player* hero, Input* input) {
+    if (!sIntro.active) {
+        return false;
+    }
+    Player* player = GET_PLAYER(play);
+    s16 t = sIntro.t++;
+    s16 hold = (s16)Tune("hero.intro_hold", 50.0f, 0, 400);
+
+    hero->stateFlags3 |= PLAYER_STATE3_PAUSE_ACTION_FUNC;
+    hero->linearVelocity = 0.0f;
+    input->cur.button = input->press.button = input->rel.button = 0;
+    input->cur.stick_x = input->cur.stick_y = 0;
+    LinkAnimation_Update(play, &hero->skelAnime);
+
+    // The Hero: up the carpet toward the organ, then stands ready
+    f32 stopZ = GdfTune("hero.intro_stop_z", 90.0f);
+    hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = (s16)0x8000;
+    if (sIntro.reachT < 0) {
+        if (t == 0) {
+            Anim(play, hero, gPlayerAnim_link_normal_walk, true, 0.0f);
+        }
+        hero->actor.world.pos.z -= GdfTune("hero.intro_walk_speed", 3.0f);
+        if (hero->actor.world.pos.z <= stopZ) {
+            hero->actor.world.pos.z = stopZ;
+            sIntro.reachT = t;
+            Anim(play, hero, gPlayerAnim_link_fighter_wait_long, true, -8.0f);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+            ShowTitleCard(play);
+        }
+    }
+    hero->actor.home.pos = hero->actor.world.pos;
+
+    // Ganondorf: playing; stopping; standing up; rising into the middle, laughing
+    s16 since = (sIntro.reachT < 0) ? -1 : (s16)(t - sIntro.reachT);
+    s32 phase = (since < hold) ? 0 : (since < hold + 25) ? 1 : (since < hold + 60) ? 2 : 3;
+    s16 rise = (s16)Tune("hero.intro_rise_frames", 60.0f, 10, 400);
+    Vec3f linkAt = sIntro.linkFrom;
+
+    if (phase < 3) {
+        BossGanon_Player_HeroIntroSet(play, phase);
+    } else {
+        f32 k = CLAMP((f32)(since - hold - 60) / (f32)rise, 0.0f, 1.0f);
+
+        if (since == hold + 60) {
+            BossGanon_Player_HeroIntroSet(play, 3); // (the laugh)
+            PlayAsGanondorf_StartLevitating();
+        }
+        k = k * k * (3.0f - 2.0f * k);
+        linkAt.x = sIntro.linkFrom.x + (sIntro.linkTo.x - sIntro.linkFrom.x) * k;
+        linkAt.y = sIntro.linkFrom.y + (sIntro.linkTo.y - sIntro.linkFrom.y) * k;
+        linkAt.z = sIntro.linkFrom.z + (sIntro.linkTo.z - sIntro.linkFrom.z) * k;
+    }
+    player->actor.world.pos = linkAt;
+    player->actor.prevPos = linkAt;
+    player->actor.velocity.y = 0.0f;
+    player->linearVelocity = 0.0f;
+    player->actor.shape.rot.y = player->actor.world.rot.y = (phase < 3) ? (s16)0x8000 : (s16)0;
+
+    // The camera
+    if (sIntro.cam == 0) {
+        sIntro.cam = Play_CreateSubCamera(play);
+        if (sIntro.cam != 0) {
+            Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_WAIT);
+            Play_ChangeCameraStatus(play, sIntro.cam, CAM_STAT_ACTIVE);
+        }
+    }
+    if (sIntro.cam != 0) {
+        Vec3f eye, at;
+
+        if (phase < 3) {
+            // From his organ's close-up spot (the keys, a little to his right), turned on the Hero
+            eye = TuneVec("hero.intro_eye", 95.0f, 240.0f, -400.0f);
+            at = hero->actor.world.pos;
+            at.y += 45.0f;
+        } else {
+            // From over the Hero's shoulder, up at Ganondorf rising
+            eye = hero->actor.world.pos;
+            eye.x += 55.0f;
+            eye.y += 60.0f;
+            eye.z += 120.0f;
+            at = linkAt;
+            at.y += 110.0f;
+        }
+        Play_CameraSetAtEye(play, sIntro.cam, &at, &eye);
+        Play_CameraSetFov(play, sIntro.cam, 60.0f);
+    }
+
+    if ((phase == 3) && (since >= hold + 60 + rise + 15)) {
+        EndIntro(play);
+    }
+    return true;
+}
+
 void SpawnPendingHero() {
     PlayState* play = gPlayState;
 
@@ -569,13 +718,21 @@ void SpawnPendingHero() {
         return;
     }
     sPendingScene = -1;
-    Actor_Spawn(&play->actorCtx, play, ACTOR_EN_TORCH2, 0.0f, 0.0f, GdfTune("hero.start_z", -150.0f), 0, 0, 0,
-                GDF_HERO_PARAMS);
+    bool intro = Tune("hero.intro", 1.0f, 0, 1) != 0;
+    Actor* hero = Actor_Spawn(&play->actorCtx, play, ACTOR_EN_TORCH2, 0.0f, 0.0f,
+                              intro ? GdfTune("hero.intro_from_z", 430.0f) : GdfTune("hero.start_z", -150.0f), 0,
+                              intro ? (s16)0x8000 : (s16)0, 0, GDF_HERO_PARAMS);
+    if ((hero != nullptr) && intro) {
+        StartIntro(play);
+    }
 }
 
 void RegisterHeroLink() {
     REGISTER_VB_SHOULD(VB_SPAWN_ACTOR_ENTRY, { OnSpawnEntry(should, args); });
-    GameInteractor::Instance->RegisterGameHook<GameInteractor::OnSceneInit>([](int16_t) { ResetState(); });
+    GameInteractor::Instance->RegisterGameHook<GameInteractor::OnSceneInit>([](int16_t) {
+        ResetState();
+        sIntro = HeroIntro(); // (its camera went with the old scene)
+    });
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerUpdate>([]() { SpawnPendingHero(); });
 }
 
@@ -624,6 +781,9 @@ extern "C" u16 GdfHero_Music(void) {
 
 extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 attacking) {
     sH.seenFrame = play->gameplayFrames;
+    if (IntroFrame(play, hero, input)) {
+        return;
+    }
     sH.closeT = (hero->actor.xzDistToPlayer < 150.0f) ? (s16)MIN(sH.closeT + 1, 3000) : 0;
     sH.engaged = attacking && (sH.fallenT == 0);
     if (sH.stunT > 0) {
@@ -868,4 +1028,8 @@ extern "C" void GdfHero_StunGanondorf(PlayState* play) {
     Audio_PlayActorSound2(&player->actor, NA_SE_EN_GANON_DAMAGE2);
     PlayAsGanondorf_KnockOutOfAir();
     BossGanon_Player_CsStagger(sH.stunT); // (down on his knees once he lands)
+}
+
+extern "C" s32 GdfHero_IntroRunning(void) {
+    return sIntro.active;
 }

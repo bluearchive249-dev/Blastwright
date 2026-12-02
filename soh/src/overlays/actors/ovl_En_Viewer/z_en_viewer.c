@@ -5,6 +5,7 @@
  */
 
 #include "z_en_viewer.h"
+#include "soh/Enhancements/ExtraModes/GanondorfTuning.h"
 #include "overlays/actors/ovl_En_Ganon_Mant/z_en_ganon_mant.h"
 #include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
 #include "objects/object_zl4/object_zl4.h"
@@ -89,6 +90,7 @@ static s16 sVlArrowT = -1;
 static s16 sVlArrowHitT = 1;    // the frame the Light Arrow reaches him (its distance over the arrow's speed)
 static s16 sVlHorseYaw = 0;     // Epona's facing (from her draw)
 static s16 sVlAimYaw = 0;       // his upper body turned toward Ganondorf, from Epona's facing
+static s16 sVlAimPitch = 0;     // and tipped up or down to him
 static SkelAnime sVsSkel;       // Link on foot, in Ganondorf's place
 static Vec3s sVsJoints[PLAYER_LIMB_BUF_COUNT];
 static Vec3s sVsMorph[PLAYER_LIMB_BUF_COUNT];
@@ -194,6 +196,7 @@ void EnViewer_Init(Actor* thisx, PlayState* play) {
         sVlArrowT = -1;
         sVlRiderValid = false;
         sVlAimYaw = 0;
+        sVlAimPitch = 0;
     } else if (type == ENVIEWER_TYPE_3_GANONDORF || type == ENVIEWER_TYPE_5_GANONDORF ||
                type == ENVIEWER_TYPE_7_GANONDORF || type == ENVIEWER_TYPE_8_GANONDORF ||
                type == ENVIEWER_TYPE_9_GANONDORF) {
@@ -376,15 +379,24 @@ static void EnViewer_UpdateVillainLink(EnViewer* this, PlayState* play) {
     // His upper body turns to aim at Ganondorf while the bow is up (the bow points where his chest faces)
     {
         s16 target = 0;
+        s16 pitch = 0;
 
         if ((sVlBow != 0) && sVlRiderValid) {
-            // (the drawbridge: at Ganondorf; the nightmare: at whoever watches it, the camera)
+            // (the drawbridge: at Ganondorf's chest; the nightmare: at whoever watches it, the camera)
             Vec3f to = (gSaveContext.sceneLayer == 4) ? play->view.eye : player->actor.world.pos;
+            Vec3f chest = sVlRider;
 
-            target = Math_Vec3f_Yaw(&sVlRider, &to) - sVlHorseYaw;
-            target = CLAMP(target, -0x5000, 0x5000); // (as far round as he can twist in the saddle)
+            if (gSaveContext.sceneLayer != 4) {
+                to.y += 90.0f;
+            }
+            chest.y += GDF_VL_SEAT + 40.0f;
+            target = Math_Vec3f_Yaw(&chest, &to) - sVlHorseYaw;
+            target = CLAMP(target, -0x4AAA, 0x4AAA); // (as far round as he can twist in the saddle, as the game's)
+            pitch = (s16)(Math_Vec3f_Pitch(&chest, &to) * (s32)GdfTune("villain.aim_pitch_sign", 1.0f));
+            pitch = CLAMP(pitch, -0x2000, 0x2000);
         }
         Math_SmoothStepToS(&sVlAimYaw, target, 3, 0x800, 0x40);
+        Math_SmoothStepToS(&sVlAimPitch, pitch, 3, 0x600, 0x40);
     }
     // The shot (where Ganondorf's magic flew): the game's own Light Arrow, loosed from his bow at Ganondorf's chest
     if ((csFrames == 1545) && (sVlArrowT < 0) && (gSaveContext.sceneLayer == 5)) {
@@ -970,8 +982,15 @@ static s32 EnViewer_VillainOverrideLimbDraw(PlayState* play, s32 limbIndex, Gfx*
         *dList = (sVlBow != 0) ? gLinkAdultRightHandHoldingBowNearDL : gLinkAdultRightHandClosedNearDL;
     } else if (limbIndex == PLAYER_LIMB_SHEATH) {
         *dList = gLinkAdultHylianShieldSwordAndSheathNearDL;
-    } else if ((limbIndex == PLAYER_LIMB_UPPER) && (sVlAimYaw != 0)) {
-        Matrix_RotateY(BINANG_TO_RAD(sVlAimYaw), MTXMODE_APPLY); // (turned toward Ganondorf, as Link aims)
+    } else if ((limbIndex == PLAYER_LIMB_UPPER) && (sVlBow != 0)) {
+        // Turned toward Ganondorf as Link aims from the saddle: the game's own twist for a bow on horseback
+        // (Player's upperLimbYawSecondary -5000 and upperLimbRot, z_player_lib.c), so the bow points where he looks
+        Matrix_RotateZ(BINANG_TO_RAD(0x44C), MTXMODE_APPLY);
+        Matrix_RotateY(BINANG_TO_RAD(-5000), MTXMODE_APPLY);
+        Matrix_RotateY(BINANG_TO_RAD((s16)(sVlAimYaw + 5000)), MTXMODE_APPLY);
+        if (sVlAimPitch != 0) {
+            Matrix_RotateX(BINANG_TO_RAD(sVlAimPitch), MTXMODE_APPLY);
+        }
     }
     return false;
 }

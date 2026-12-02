@@ -173,6 +173,19 @@ extern "C" s32 PlayAsGanondorf_IsLevitating(void) {
     return sLevitating;
 }
 
+// Put aloft where Link is now (the Hero's intro: he rises from the organ into the middle)
+extern "C" void PlayAsGanondorf_StartLevitating(void) {
+    if (gPlayState == NULL) {
+        return;
+    }
+    Player* player = GET_PLAYER(gPlayState);
+
+    sLevitating = true;
+    sSoftLanding = false;
+    sLevitateY = player->actor.world.pos.y;
+    sLevitateSpeed = 0.0f;
+}
+
 // Struck out of the air (the Hero's fight at the tower top): he drops, no floating down
 extern "C" void PlayAsGanondorf_KnockOutOfAir(void) {
     sLevitating = false;

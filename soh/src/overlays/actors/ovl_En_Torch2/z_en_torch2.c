@@ -284,6 +284,9 @@ void EnTorch2_Update(Actor* thisx, PlayState* play2) {
     }
     switch (sActionState) {
         case ENTORCH2_WAIT:
+            if (GdfHero_Is(thisx) && GdfHero_IntroRunning()) {
+                break; // (the Hero's intro moves him)
+            }
             this->actor.shape.rot.y = this->actor.world.rot.y = this->actor.yawTowardsPlayer;
             this->skelAnime.curFrame = 0.0f;
             this->skelAnime.playSpeed = 0.0f;
