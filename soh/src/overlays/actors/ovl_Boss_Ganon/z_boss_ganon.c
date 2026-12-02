@@ -874,9 +874,19 @@ static void BossGanon_Player_UpdateCloak(BossGanon* this) {
 
         // The trident stance: a wind that never stops. His cape streams out behind him and flutters there, in gusts,
         // never falling back to the ground while he holds it
-        Math_ApproachF(&sGdfTridentWind,
-                       (sGdfCapeWindOn && !cloak) ? 1.0f : 0.0f,
-                       1.0f, 0.05f);
+        // In his other stances the same wind rises and falls with the place's own air: barely a stir in a calm place,
+        // building slowly as the weather strengthens, swelling in a gust, the trident stance's full streaming in a
+        // sandstorm (cape_wind.weather_full: the weather's strength that gives it in full; cape_wind.weather 0: off)
+        if (!cloak && !sGdfCapeWindOn && (GdfTune("cape_wind.weather", 1.0f) != 0.0f) &&
+            (GdfTune("wind.random", 1.0f) != 0.0f)) {
+            f32 full = MAX(GdfTune("cape_wind.weather_full", 1.5f), 0.01f);
+
+            Math_ApproachF(&sGdfTridentWind,
+                           CLAMP(sGdfWeatherStr / full, 0.0f, 1.0f) * GdfTune("cape_wind.weather", 1.0f), 1.0f,
+                           GdfTune("cape_wind.weather_rate", 0.012f));
+        } else {
+            Math_ApproachF(&sGdfTridentWind, (sGdfCapeWindOn && !cloak) ? 1.0f : 0.0f, 1.0f, 0.05f);
+        }
         // The Royal Cape's hem spread wider, everywhere (the Fire and Ice Mantles flare wide enough already)
         if (!cloak && !BossGanon_Player_ZoraLook() && !BossGanon_Player_GoronLook()) {
             sCape->hemFlare *= 1.0f + GdfTune("cape.hem_extra", 1.0f);
