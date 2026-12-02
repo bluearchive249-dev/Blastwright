@@ -144,7 +144,7 @@ static s16 sGdfBreakYaw;        // the way to it (he turns to it as he steps in)
 static u8 sGdfTridentWhirring = false; // its flying sound is playing
 static f32 sGdfTridentWind = 0.0f;      // the trident stance's wind in his cape (0 still, 1 full)
 static u8 sGdfTridentStance = false;    // he holds his trident drawn (set each frame by his update)
-static u8 sGdfCapeWindOn = false;       // the wind in his cape: the trident stance, and (cape_wind.*) his others
+static f32 sGdfCapeWindOn = 0.0f;       // the wind in his cape (0-1): the trident stance full, his others as cape_wind.*
 extern PlayState* gPlayState;
 // The weather's wind (random, outdoors; next to none indoors): where it blows from now, how hard, and where it's going
 static f32 sGdfWeatherYaw = 0.0f;
@@ -793,7 +793,7 @@ static void BossGanon_Player_UpdateCloak(BossGanon* this) {
         // The trident stance: a wind that never stops. His cape streams out behind him and flutters there, in gusts,
         // never falling back to the ground while he holds it
         Math_ApproachF(&sGdfTridentWind,
-                       (sGdfCapeWindOn && !cloak) ? 1.0f : 0.0f,
+                       !cloak ? sGdfCapeWindOn : 0.0f,
                        1.0f, 0.05f);
         // The Royal Cape's hem spread wider, everywhere (the Fire and Ice Mantles flare wide enough already)
         if (!cloak && !BossGanon_Player_ZoraLook() && !BossGanon_Player_GoronLook()) {
@@ -16669,10 +16669,11 @@ static void BossGanon_Player_Update_Impl(Actor* thisx, PlayState* play) {
     sGdfTridentStance = BossGanon_Player_HasTrident() && (sPlayerSwordState == GDF_SWORD_DRAWN);
     // The wind in his cape: always with the trident drawn; in the dark aura stance and his normal stance (nothing
     // drawn) as the cape_wind keys say
-    sGdfCapeWindOn = sGdfTridentStance ||
-                     (sPlayerDarkAuraMode && (GdfTune("cape_wind.dark_aura", 1.0f) != 0.0f)) ||
-                     (!sPlayerDarkAuraMode && (sPlayerSwordState == GDF_SWORD_OFF) &&
-                      (GdfTune("cape_wind.normal", 1.0f) != 0.0f));
+    // (the cape_wind keys are its strength there: 1 as the trident stance's, 0.3 a third of it, 0 none)
+    sGdfCapeWindOn = sGdfTridentStance    ? 1.0f
+                     : sPlayerDarkAuraMode ? CLAMP(GdfTune("cape_wind.dark_aura", 1.0f), 0.0f, 1.0f)
+                     : (sPlayerSwordState == GDF_SWORD_OFF) ? CLAMP(GdfTune("cape_wind.normal", 1.0f), 0.0f, 1.0f)
+                                                            : 0.0f;
     this->shockGlow = false;
     this->unk_1A2++;
     this->unk_1A4++;
