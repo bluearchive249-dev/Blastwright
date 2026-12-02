@@ -290,8 +290,10 @@ void EnTorch2_Update(Actor* thisx, PlayState* play2) {
             this->actor.shape.rot.y = this->actor.world.rot.y = this->actor.yawTowardsPlayer;
             this->skelAnime.curFrame = 0.0f;
             this->skelAnime.playSpeed = 0.0f;
-            this->actor.world.pos.x = (Math_SinS(this->actor.world.rot.y) * 25.0f) + sSpawnPoint.x;
-            this->actor.world.pos.z = (Math_CosS(this->actor.world.rot.y) * 25.0f) + sSpawnPoint.z;
+            if (!GdfHero_Is(thisx)) { // (the Hero stays where his intro left him)
+                this->actor.world.pos.x = (Math_SinS(this->actor.world.rot.y) * 25.0f) + sSpawnPoint.x;
+                this->actor.world.pos.z = (Math_CosS(this->actor.world.rot.y) * 25.0f) + sSpawnPoint.z;
+            }
             if ((this->actor.xzDistToPlayer <= 120.0f) || Actor_IsTargeted(play, &this->actor) ||
                 (attackItem != NULL) || (GdfHero_Is(thisx) && GdfHero_Engages(this, play))) {
                 if (attackItem != NULL) {
@@ -308,7 +310,7 @@ void EnTorch2_Update(Actor* thisx, PlayState* play2) {
                 }
                 // Disable miniboss music with Enemy Randomizer because the music would keep
                 // playing if the enemy was never defeated, which is common with Enemy Randomizer.
-                if (!CVarGetInteger(CVAR_ENHANCEMENT("RandomizedEnemies"), 0)) {
+                if (!GdfHero_Is(thisx) && !CVarGetInteger(CVAR_ENHANCEMENT("RandomizedEnemies"), 0)) {
                     func_800F5ACC(GdfHero_Is(thisx) ? GdfHero_Music() : NA_BGM_MINI_BOSS);
                 }
                 sActionState = ENTORCH2_ATTACK;

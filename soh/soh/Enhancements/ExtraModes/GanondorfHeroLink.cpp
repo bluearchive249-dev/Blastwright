@@ -30,6 +30,7 @@ extern "C" {
 #include "GanondorfHeroTitle.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 extern PlayState* gPlayState;
+extern u8 gGdfHeroOrganAlpha;
 void Player_DrawGameplay(PlayState* play, Player* this_, s32 lod, Gfx* cullDList, OverrideLimbDrawOpa overrideLimbDraw);
 Actor* BossGanon_HeroIncomingBall(PlayState* play, Actor* hero, f32 range, s32* big);
 void BossGanon_Player_HeroIntroSet(PlayState* play, s32 phase);
@@ -631,7 +632,8 @@ void OnSpawnEntry(bool* should, va_list args) {
     // The tower Ganondorf's place: the Hero, waiting before the organ (its room, carpet and statues stay)
     *should = false;
     Flags_SetSwitch(play, 0x14);
-    *out = Actor_Spawn(actorCtx, play, ACTOR_EN_GANON_ORGAN, 0.0f, 0.0f, 0.0f, 0, 0, 0, 0);
+    gGdfHeroOrganAlpha = 255;
+    *out = Actor_Spawn(actorCtx, play, ACTOR_EN_GANON_ORGAN, 0.0f, 0.0f, 0.0f, 0, 0, 0, 2); // (fades as the fight starts)
     // He comes a moment later, once the room is loaded: Dark Link's actor needs an object this room doesn't load, and
     // while a room is loading the game spawns nothing without its object
     sPendingScene = play->sceneNum;
@@ -643,6 +645,8 @@ void OnSpawnEntry(bool* should, va_list args) {
 // playing, stands, and rises into the middle laughing, as the tower Ganondorf does; then the fight.
 struct HeroIntro {
     bool active = false;
+    bool finished = false; // played to its end: the fight is on
+    const void* anim = nullptr; // the animation he's meant to be in (the walk, then standing ready)
     s16 t = 0;
     s16 reachT = -1; // when the Hero stopped
     s16 cam = 0;
@@ -663,7 +667,23 @@ void StartIntro(PlayState* play) {
     BossGanon_Player_HeroIntroSet(play, 0);
 }
 
+// The fight's start, as the game's: the organ fades away and Ganondorf's battle theme strikes up (straight onto the
+// main BGM: the game's own call for a fight's music won't replace the tower's)
+bool sFightStarted = false;
+bool sOrganFading = false;
+
+void StartFight() {
+    if (sFightStarted) {
+        return;
+    }
+    sFightStarted = true;
+    sOrganFading = true;
+    Audio_QueueSeqCmd(SEQ_PLAYER_BGM_MAIN << 24 | (u16)Tune("hero.music", (f32)NA_BGM_GANONDORF_BOSS, 0, 0x7F));
+}
+
 void EndIntro(PlayState* play) {
+    sIntro.finished = true;
+    StartFight();
     if (sIntro.cam != 0) {
         Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_ACTIVE);
         Play_ClearCamera(play, sIntro.cam);
@@ -708,16 +728,36 @@ bool IntroFrame(PlayState* play, Player* hero, Input* input) {
     f32 stopZ = GdfTune("hero.intro_stop_z", 90.0f);
     hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = (s16)0x8000;
     if (sIntro.reachT < 0) {
-        if (t == 0) {
-            Anim(play, hero, gPlayerAnim_link_normal_walk, true, 0.0f);
+        // (walking: kept in his walk, whatever his own update would put him in, and on the floor)
+        if ((t == 0) || (hero->skelAnime.animation != sIntro.anim)) {
+            Anim(play, hero, gPlayerAnim_link_normal_walk, true, (t == 0) ? 0.0f : -3.0f);
+            sIntro.anim = hero->skelAnime.animation;
         }
         hero->actor.world.pos.z -= GdfTune("hero.intro_walk_speed", 3.0f);
         if (hero->actor.world.pos.z <= stopZ) {
             hero->actor.world.pos.z = stopZ;
             sIntro.reachT = t;
             Anim(play, hero, gPlayerAnim_link_fighter_wait_long, true, -8.0f);
+            sIntro.anim = hero->skelAnime.animation;
             Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
             ShowTitleCard(play);
+        }
+    } else if (hero->skelAnime.animation != sIntro.anim) {
+        Anim(play, hero, gPlayerAnim_link_fighter_wait_long, true, -3.0f);
+        sIntro.anim = hero->skelAnime.animation;
+    }
+    {
+        Vec3f probe = hero->actor.world.pos;
+        CollisionPoly* poly;
+        s32 bgId;
+        f32 floorY;
+
+        probe.y += 60.0f;
+        floorY = BgCheck_EntityRaycastFloor3(&play->colCtx, &poly, &bgId, &probe);
+        if (floorY > (BGCHECK_Y_MIN + 1.0f)) {
+            hero->actor.world.pos.y = floorY;
+            hero->actor.velocity.y = 0.0f;
+            hero->actor.bgCheckFlags |= BGCHECKFLAG_GROUND;
         }
     }
     hero->actor.home.pos = hero->actor.world.pos;
@@ -810,6 +850,8 @@ void RegisterHeroLink() {
     REGISTER_VB_SHOULD(VB_SPAWN_ACTOR_ENTRY, { OnSpawnEntry(should, args); });
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnSceneInit>([](int16_t) {
         ResetState();
+        sFightStarted = false;
+        sOrganFading = false;
         sIntro = HeroIntro(); // (its camera went with the old scene)
     });
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerUpdate>([]() { SpawnPendingHero(); });
@@ -847,9 +889,11 @@ extern "C" s32 GdfHero_Recovered(Player* hero) {
 }
 
 extern "C" s32 GdfHero_Engages(Player* hero, PlayState* play) {
-    if (hero->actor.xzDistToPlayer > GdfTune("hero.notice_range", 520.0f)) {
+    // (straight from his intro: the fight is on, wherever he stands)
+    if (!sIntro.finished && (hero->actor.xzDistToPlayer > GdfTune("hero.notice_range", 520.0f))) {
         return false;
     }
+    StartFight();
     Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
     return true;
 }
@@ -860,6 +904,9 @@ extern "C" u16 GdfHero_Music(void) {
 
 extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 attacking) {
     sH.seenFrame = play->gameplayFrames;
+    if (sOrganFading && (gGdfHeroOrganAlpha > 0)) {
+        gGdfHeroOrganAlpha = (u8)MAX((s32)gGdfHeroOrganAlpha - (s32)Tune("hero.organ_fade", 5.0f, 1, 255), 0);
+    }
     // Z-targeting him holds: a long reach (he keeps to the arena's edge while Ganondorf is aloft), and no dropping the
     // lock when he's struck or leaps as Dark Link did; only when he falls for good
     hero->actor.targetMode = (u8)Tune("hero.target_mode", 4, 0, 9);

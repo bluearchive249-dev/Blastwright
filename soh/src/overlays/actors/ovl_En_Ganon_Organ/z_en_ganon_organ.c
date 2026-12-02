@@ -38,8 +38,17 @@ void EnGanonOrgan_Init(Actor* thisx, PlayState* play) {
 void EnGanonOrgan_Destroy(Actor* thisx, PlayState* play) {
 }
 
+// SoH: "Play as Ganondorf", the Hero at the tower top: his organ (params 2, no Ganondorf of the game's to be its
+// parent) fades away as the fight starts, as the game's does (GanondorfHeroLink.cpp sets this)
+u8 gGdfHeroOrganAlpha = 255;
+
 void EnGanonOrgan_Update(Actor* thisx, PlayState* play) {
     BossGanon* dorf;
+
+    if ((thisx->params == 2) && (gGdfHeroOrganAlpha == 0)) {
+        Actor_Kill(thisx);
+        return;
+    }
 
     osSyncPrintf("ORGAN MOVE 1\n");
     if (thisx->params == 1) {
@@ -56,6 +65,17 @@ Gfx* EnGanonOrgan_EmptyDList(GraphicsContext* gfxCtx) {
 
     displayList = Graph_Alloc(gfxCtx, sizeof(Gfx));
     gSPEndDisplayList(displayList);
+    return displayList;
+}
+
+static Gfx* EnGanonOrgan_FadeDList(GraphicsContext* gfxCtx, u8 r, u8 g, u8 b, u8 alpha) {
+    Gfx* displayList = Graph_Alloc(gfxCtx, 4 * sizeof(Gfx));
+    Gfx* displayListHead = displayList;
+
+    gDPPipeSync(displayListHead++);
+    gDPSetEnvColor(displayListHead++, r, g, b, alpha);
+    gDPSetRenderMode(displayListHead++, G_RM_FOG_SHADE_A, G_RM_AA_ZB_XLU_SURF2);
+    gSPEndDisplayList(displayListHead);
     return displayList;
 }
 
@@ -96,6 +116,10 @@ void EnGanonOrgan_Draw(Actor* thisx, PlayState* play) {
     if ((thisx->params == 1) && (dorf->organAlpha != 255)) {
         gSPSegment(POLY_OPA_DISP++, 0x08, func_80A280BC(play->state.gfxCtx, dorf));
         gSPSegment(POLY_OPA_DISP++, 0x09, func_80A28148(play->state.gfxCtx, dorf));
+    } else if ((thisx->params == 2) && (gGdfHeroOrganAlpha != 255)) {
+        gSPSegment(POLY_OPA_DISP++, 0x08,
+                   EnGanonOrgan_FadeDList(play->state.gfxCtx, 25, 20, 0, gGdfHeroOrganAlpha));
+        gSPSegment(POLY_OPA_DISP++, 0x09, EnGanonOrgan_FadeDList(play->state.gfxCtx, 0, 0, 0, gGdfHeroOrganAlpha));
     } else {
         gSPSegment(POLY_OPA_DISP++, 0x08, EnGanonOrgan_EmptyDList(play->state.gfxCtx));
         gSPSegment(POLY_OPA_DISP++, 0x09, EnGanonOrgan_EmptyDList(play->state.gfxCtx));
