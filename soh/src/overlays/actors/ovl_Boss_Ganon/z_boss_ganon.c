@@ -144,6 +144,7 @@ static s16 sGdfBreakYaw;        // the way to it (he turns to it as he steps in)
 static u8 sGdfTridentWhirring = false; // its flying sound is playing
 static f32 sGdfTridentWind = 0.0f;      // the trident stance's wind in his cape (0 still, 1 full)
 static u8 sGdfTridentStance = false;    // he holds his trident drawn (set each frame by his update)
+static u8 sGdfCapeWindOn = false;       // the wind in his cape: the trident stance, and (cape_wind.*) his others
 static s32 BossGanon_Player_TridentHeld(BossGanon* this);
 static void BossGanon_Player_TridentHand(BossGanon* this, Vec3s* rot);
 static void BossGanon_Player_TridentStanceRot(BossGanon* this, u8 mode);
@@ -671,15 +672,15 @@ static void BossGanon_Player_UpdateCloak(BossGanon* this) {
         // The trident stance: a wind that never stops. His cape streams out behind him and flutters there, in gusts,
         // never falling back to the ground while he holds it
         Math_ApproachF(&sGdfTridentWind,
-                       (sGdfTridentStance && !cloak) ? 1.0f : 0.0f,
+                       (sGdfCapeWindOn && !cloak) ? 1.0f : 0.0f,
                        1.0f, 0.05f);
         sCape->wind = sGdfTridentWind;
         if (sGdfTridentWind > 0.0f) {
             f32 t = (f32)this->unk_1A2; // (his frame count)
             f32 gust = 1.0f + 0.35f * sinf(t * 0.071f) + 0.2f * sinf(t * 0.23f + 1.3f) + 0.1f * sinf(t * 0.61f);
 
-            sCape->billow = MAX(sCape->billow, GdfTune("trident.cape_billow", 5.5f) * gust * sGdfTridentWind);
-            sCape->billowPhase += GdfTune("trident.cape_flutter", 0.35f) * sGdfTridentWind;
+            sCape->billow = MAX(sCape->billow, GdfTune("trident.cape_billow", 2.5f) * gust * sGdfTridentWind);
+            sCape->billowPhase += GdfTune("trident.cape_flutter", 0.25f) * sGdfTridentWind;
             sCape->windGravity = GdfTune("trident.cape_gravity", -0.4f);
             sCape->windSide = GdfTune("trident.cape_side", 1.5f) * sinf(t * 0.17f) * gust;
             sCape->windWave = GdfTune("trident.cape_wave", 3.0f) * gust;
@@ -10022,7 +10023,7 @@ static void BossGanon_Player_ApplyStanceArms(BossGanon* this) {
         if (BossGanon_Player_HasTrident() && (sPlayerSwordState == GDF_SWORD_DRAWN)) {
             Vec3s held;
 
-            BossGanon_Player_SlerpRot(&rest, &back, GdfTune("trident.arm_back", 0.9f), &held);
+            BossGanon_Player_SlerpRot(&rest, &back, GdfTune("trident.arm_back", 0.7f), &held);
             rest = held;
         }
         // A trident is held still at his side while he walks (a swinging arm put the shaft through his legs)
@@ -15039,7 +15040,8 @@ static s32 BossGanon_Player_TridentHeld(BossGanon* this) {
             (this->actionFunc == BossGanon_Player_Laugh)); // (his taunt too)
 }
 
-// The trident's way in the world while he holds it so (the user's numbers: yaw -1165, i.e. -85, pitch 30, roll 90)
+// The trident's way in the world while he holds it so (the user's numbers: yaw -1165, i.e. -85, pitch 30, roll 90;
+// gripped at 900)
 static void BossGanon_Player_TridentStanceRot(BossGanon* this, u8 mode) {
     Matrix_RotateY(BINANG_TO_RAD(this->actor.shape.rot.y), mode);
     Matrix_RotateY(DEG_TO_RAD(GdfTune("trident.stance_yaw", -85.0f)), MTXMODE_APPLY);
@@ -15238,7 +15240,7 @@ static void BossGanon_Player_DrawSword(BossGanon* this, PlayState* play) {
                     // up toward the prongs, the shaft across his side. The same standing, walking and running. His
                     // hand is turned to it (BossGanon_Player_TridentHand), so it's drawn from his fist
                     if (GdfTune("trident.hand_solve", 0.0f) != 0.0f) {
-                        BossGanon_Player_SwordFrame(&this->playerRightHandMtx, GdfTune("trident.stance_grip", 1300.0f));
+                        BossGanon_Player_SwordFrame(&this->playerRightHandMtx, GdfTune("trident.stance_grip", 900.0f));
                     } else {
                         // (his hand left as it is, the trident set by his body at his fist: the hand's turned by the
                         // trident.pose.r_hand key instead, which bent his wrist when solved)
@@ -15247,7 +15249,7 @@ static void BossGanon_Player_DrawSword(BossGanon* this, PlayState* play) {
                         Matrix_Translate(grip.x, grip.y, grip.z, MTXMODE_NEW);
                         BossGanon_Player_TridentStanceRot(this, MTXMODE_APPLY);
                         Matrix_Scale(scale, scale, scale, MTXMODE_APPLY);
-                        Matrix_Translate(0.0f, 0.0f, -GdfTune("trident.stance_grip", 1300.0f), MTXMODE_APPLY);
+                        Matrix_Translate(0.0f, 0.0f, -GdfTune("trident.stance_grip", 900.0f), MTXMODE_APPLY);
                     }
                 } else {
                     // Put away: level and straight ahead in his still left fist, held at the middle of the shaft
@@ -16544,6 +16546,12 @@ static void BossGanon_Player_Update_Impl(Actor* thisx, PlayState* play) {
 
     sCape->gravity = -3.0f;
     sGdfTridentStance = BossGanon_Player_HasTrident() && (sPlayerSwordState == GDF_SWORD_DRAWN);
+    // The wind in his cape: always with the trident drawn; in the dark aura stance and his normal stance (nothing
+    // drawn) as the cape_wind keys say
+    sGdfCapeWindOn = sGdfTridentStance ||
+                     (sPlayerDarkAuraMode && (GdfTune("cape_wind.dark_aura", 1.0f) != 0.0f)) ||
+                     (!sPlayerDarkAuraMode && (sPlayerSwordState == GDF_SWORD_OFF) &&
+                      (GdfTune("cape_wind.normal", 1.0f) != 0.0f));
     this->shockGlow = false;
     this->unk_1A2++;
     this->unk_1A4++;
