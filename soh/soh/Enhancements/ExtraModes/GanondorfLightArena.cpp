@@ -3,7 +3,8 @@
 // use (SCENE_SASATEST), built from the game's own pieces:
 //  - the ground: the Chamber of Sages' own collision (its middle, where Link stands), spread five times as wide (x and
 //    z; heights as they are), its walls given their new facing;
-//  - the Sages' five floating daises: ground to land on, made from the platform's own model (each disc's top);
+//  - the Sages' floating daises: left out by default (only the middle, its giant Triforce, and the pillars), or with
+//    "arena.daises" 1, drawn and solid (ground made from each disc's top in the platform's own model);
 //  - the pillars: each one solid, round its foot;
 //  - drawn: the Chamber's platform (its room's model) spread the same way, the Chamber's sky round it all, and the
 //    Temple of Time's pillars (from its entrance hall) at the corners of the middle's rim.
@@ -102,20 +103,79 @@ void AddPoly(s16 ia, s16 ib, s16 ic, u16 type) {
     sPolys.push_back(p);
 }
 
+// The platform model's points (the game's own, loaded once)
+Vtx* PlatformVtx(size_t* count) {
+    static std::shared_ptr<Ship::IResource> sRes;
+    if (sRes == nullptr) {
+        sRes = Ship::Context::GetRawInstance()->GetResourceManager()->LoadResource(ARENA_PLATFORM_VTX);
+    }
+    *count = 0;
+    if (auto v = std::dynamic_pointer_cast<Fast::Vertex>(sRes)) {
+        *count = v->VertexList.size();
+        return (Vtx*)v->VertexList.data();
+    }
+    if (auto arr = std::dynamic_pointer_cast<SOH::Array>(sRes)) {
+        *count = arr->Vertices.size();
+        return (Vtx*)arr->Vertices.data();
+    }
+    return nullptr;
+}
+
+// Whether the Sages' daises are there (arena.daises: 0, the default, leaves only the middle and its Triforce)
+bool DaisesShown() {
+    return GdfTune("arena.daises", 0.0f) != 0.0f;
+}
+
+// In the platform's model, everything but the middle (its floor at -4 and its Triforce at 6) is the daises: flat discs,
+// each its own triangles. Hidden by folding each disc's points onto one spot (nothing to draw), only while in the
+// arena: put back as they were on leaving, so the real Chamber of Sages has them.
+struct Folded {
+    size_t i;
+    s16 ob[3];
+};
+std::vector<Folded> sFolded;
+
+void FoldDaises(bool fold) {
+    size_t count;
+    Vtx* vtx = PlatformVtx(&count);
+
+    if (vtx == nullptr) {
+        return;
+    }
+    if (!fold) {
+        for (Folded& f : sFolded) {
+            if (f.i < count) {
+                vtx[f.i].v.ob[0] = f.ob[0];
+                vtx[f.i].v.ob[1] = f.ob[1];
+                vtx[f.i].v.ob[2] = f.ob[2];
+            }
+        }
+        sFolded.clear();
+        return;
+    }
+    if (!sFolded.empty()) {
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        s16 y = vtx[i].v.ob[1];
+        if ((y >= -10) && (y <= 10)) {
+            continue; // the middle
+        }
+        sFolded.push_back({ i, { vtx[i].v.ob[0], vtx[i].v.ob[1], vtx[i].v.ob[2] } });
+        vtx[i].v.ob[0] = 0;
+        vtx[i].v.ob[1] = -2000;
+        vtx[i].v.ob[2] = 0;
+    }
+}
+
 // The Sages' daises: in the platform's model each is a flat disc of points round a middle one, all at one height,
 // away from the middle of the room. Each becomes a fan of floor, spread as the model is.
 void AddDaises(f32 k, u16 type) {
-    auto res = Ship::Context::GetRawInstance()->GetResourceManager()->LoadResource(ARENA_PLATFORM_VTX);
-    Vtx* vtx = nullptr;
     size_t count = 0;
+    Vtx* vtx;
 
-    if (auto v = std::dynamic_pointer_cast<Fast::Vertex>(res)) {
-        vtx = (Vtx*)v->VertexList.data();
-        count = v->VertexList.size();
-    } else if (auto arr = std::dynamic_pointer_cast<SOH::Array>(res)) {
-        vtx = (Vtx*)arr->Vertices.data();
-        count = arr->Vertices.size();
-    }
+    FoldDaises(false); // (their own places)
+    vtx = PlatformVtx(&count);
     if (vtx == nullptr) {
         return;
     }
@@ -222,7 +282,9 @@ extern "C" void GdfArena_MakeCollision(CollisionHeader* header) {
             break;
         }
     }
-    AddDaises(k, type);
+    if (DaisesShown()) {
+        AddDaises(k, type);
+    }
     {
         f32 r = GdfTune("arena.pillar_radius", 1250.0f);
         f32 ps = GdfTune("arena.pillar_scale", 2.5f);
@@ -283,6 +345,7 @@ static void Arena_Draw(Actor* thisx, PlayState* play) {
     Matrix_Scale(sky, sky, sky, MTXMODE_APPLY);
     gSPMatrix(POLY_XLU_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
     gSPDisplayList(POLY_XLU_DISP++, (Gfx*)ARENA_SKY_DL);
+    FoldDaises(!DaisesShown());
     // The platform, spread out (not taller)
     Gfx_SetupDL_25Opa(play->state.gfxCtx);
     gDPSetEnvColor(POLY_OPA_DISP++, 128, 128, 128, 128);
@@ -378,6 +441,7 @@ void RegisterLightArena() {
         if (scene != SCENE_SASATEST) {
             sActive = false; // (left it)
         }
+        FoldDaises(false); // (the real Chamber of Sages keeps its daises)
     });
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerUpdate>([]() { SpawnArena(); });
 }
