@@ -49,6 +49,15 @@ typedef struct ObjOshihiki {
     /* 0x01C8 */ f32 underDistZ;
     /* 0x01CC */ void* texture;
     /* 0x01D0 */ Color_RGB8 color;
-} ObjOshihiki; // size = 0x01D4
+    // SoH: "Play as Ganondorf", kicked: flung off, smashed against what it hits, and back where it started a while
+    // later (so no puzzle can be lost)
+    Vec3f gdfStart;    // where it was placed
+    Vec3s gdfSpin;     // its tumble, each frame
+    s16 gdfTimer;      // frames in the air, then frames till it reforms
+    f32 gdfHalf;       // half its width
+} ObjOshihiki;
+
+s32 ObjOshihiki_GdfKickable(Actor* thisx);
+void ObjOshihiki_GdfKick(Actor* thisx, PlayState* play, s16 yaw);
 
 #endif

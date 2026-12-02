@@ -11985,8 +11985,14 @@ static s32 BossGanon_Player_IsSmashable(s16 id) {
 // The Door of Time's own opening scene (z_en_okarina_tag_cutscene_data.c), as the Song of Time plays it
 extern CutsceneData D_80ABFB40[];
 
-// Shut to him: locked, chained or barred (and so not opened the normal way)
+#include "overlays/actors/ovl_Obj_Oshihiki/z_obj_oshihiki.h" // SoH: push blocks he kicks away
+
+// Shut to him: locked, chained or barred (and so not opened the normal way). And push blocks, at rest: he kicks them
+// off into the wall
 static s32 BossGanon_Player_IsShut(PlayState* play, Actor* a) {
+    if (a->id == ACTOR_OBJ_OSHIHIKI) {
+        return ObjOshihiki_GdfKickable(a);
+    }
     if (a->id == ACTOR_DOOR_TOKI) {
         // The Door of Time: no stones and no song for him; he kicks it open
         return !Flags_GetEventChkInf(EVENTCHKINF_OPENED_THE_DOOR_OF_TIME) && (play->csCtx.state == CS_STATE_IDLE);
@@ -12047,7 +12053,7 @@ static Actor* BossGanon_Player_FindShutDoor(PlayState* play) {
             dyaw = Math_Vec3f_Yaw(&player->actor.world.pos, &a->world.pos) - player->actor.shape.rot.y;
             // (gates and grates are wide, and their origin may be at one end: further for them)
             if (d > ((BossGanon_Player_IsSmashable(a->id) || (a->id == ACTOR_BG_SPOT02_OBJECTS) ||
-                      (a->id == ACTOR_DOOR_TOKI))
+                      (a->id == ACTOR_DOOR_TOKI) || (a->id == ACTOR_OBJ_OSHIHIKI))
                          ? 170.0f
                                                                                                 : GDF_BREAK_RANGE)) {
                 continue;
@@ -12097,6 +12103,14 @@ s32 BossGanon_Player_TryBreakKick(Actor* thisx, PlayState* play) {
 static void BossGanon_Player_BreakDoor(BossGanon* this, PlayState* play, Actor* a) {
     Vec3f pos = a->world.pos;
     s32 flag = a->params & 0x3F;
+
+    if (a->id == ACTOR_OBJ_OSHIHIKI) {
+        // A push block: off it flies, the way he kicked it
+        Actor_RequestQuakeAndRumble(&this->actor, play, 3, 6);
+        Audio_PlayActorSound2(&this->actor, NA_SE_IT_HAMMER_HIT);
+        ObjOshihiki_GdfKick(a, play, sGdfBreakYaw);
+        return;
+    }
 
     pos.y += 50.0f;
     Actor_RequestQuakeAndRumble(&this->actor, play, 5, 8);

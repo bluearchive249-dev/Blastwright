@@ -7,6 +7,8 @@
 #include "z_obj_oshihiki.h"
 #include "overlays/actors/ovl_Obj_Switch/z_obj_switch.h"
 #include "objects/gameplay_dangeon_keep/gameplay_dangeon_keep.h"
+#include "overlays/effects/ovl_Effect_Ss_Kakera/z_eff_ss_kakera.h"
+#include "soh/Enhancements/ExtraModes/GanondorfTuning.h"
 #include "soh/ResourceManagerHelpers.h"
 
 #define FLAGS ACTOR_FLAG_UPDATE_CULLING_DISABLED
@@ -300,6 +302,7 @@ void ObjOshihiki_Init(Actor* thisx, PlayState* play2) {
 
     ObjOshihiki_SetScale(this, play);
     ObjOshihiki_SetTexture(this, play);
+    this->gdfStart = this->dyna.actor.world.pos;
     Actor_ProcessInitChain(&this->dyna.actor, sInitChain);
     this->dyna.actor.colChkInfo.mass = MASS_IMMOVABLE;
     ObjOshihiki_SetColor(this, play);
@@ -683,4 +686,142 @@ void ObjOshihiki_Draw(Actor* thisx, PlayState* play) {
 
     gSPDisplayList(POLY_OPA_DISP++, gPushBlockDL);
     CLOSE_DISPS(play->state.gfxCtx);
+}
+
+// SoH: "Play as Ganondorf", his kick (A in front of a block: BossGanon_Player_TryBreakKick). The block flies off the
+// way he kicked it, tumbling, and smashes on the first wall or floor it meets into rubble, the chunks as big as the
+// block is. A while later it reforms where it was first placed, so every puzzle can still be done.
+void ObjOshihiki_GdfFly(ObjOshihiki* this, PlayState* play);
+void ObjOshihiki_GdfGone(ObjOshihiki* this, PlayState* play);
+
+s32 ObjOshihiki_GdfKickable(Actor* thisx) {
+    ObjOshihiki* this = (ObjOshihiki*)thisx;
+
+    return (GdfTune("block.kick", 1.0f) != 0.0f) && (thisx->draw != NULL) &&
+           ((this->actionFunc == ObjOshihiki_OnScene) || (this->actionFunc == ObjOshihiki_OnActor));
+}
+
+void ObjOshihiki_GdfKick(Actor* thisx, PlayState* play, s16 yaw) {
+    ObjOshihiki* this = (ObjOshihiki*)thisx;
+    Player* player = GET_PLAYER(play);
+    // (heavier blocks fly less far)
+    f32 heft = sScales[thisx->params & 0xF] / sScales[PUSHBLOCK_SMALL_START_ON];
+    f32 speed = GdfTune("block.kick_speed", 30.0f) / sqrtf(heft);
+
+    this->gdfHalf = GdfTune("block.half_size", 300.0f) * thisx->scale.x;
+    if (fabsf(this->dyna.unk_150) > 0.001f) {
+        this->dyna.unk_150 = 0.0f;
+        player->stateFlags2 &= ~PLAYER_STATE2_MOVING_DYNAPOLY;
+    }
+    func_8003EBF8(play, &play->colCtx.dyna, this->dyna.bgId);
+    thisx->velocity.x = Math_SinS(yaw) * speed;
+    thisx->velocity.z = Math_CosS(yaw) * speed;
+    thisx->velocity.y = GdfTune("block.kick_lift", 7.0f);
+    this->gdfSpin.x = (s16)(GdfTune("block.kick_spin", 2400.0f) / heft);
+    this->gdfSpin.y = (s16)Rand_CenteredFloat(1600.0f);
+    this->gdfSpin.z = (s16)Rand_CenteredFloat(1200.0f);
+    this->gdfTimer = 0;
+    this->actionFunc = ObjOshihiki_GdfFly;
+    Audio_PlayActorSound2(thisx, NA_SE_EV_BLOCK_BOUND);
+}
+
+static void ObjOshihiki_GdfCrumble(ObjOshihiki* this, PlayState* play, Vec3f* at) {
+    Actor* thisx = &this->dyna.actor;
+    f32 half = this->gdfHalf;
+    // The rubble: bigger blocks break into bigger chunks (and more of them)
+    f32 size = GdfTune("block.chunk_size", 1.0f) * (half / 30.0f);
+    s32 n = (s32)(GdfTune("block.chunk_count", 14.0f) * CLAMP(half / 30.0f, 1.0f, 2.5f));
+    s32 i;
+
+    for (i = 0; i < n; i++) {
+        Vec3f pos;
+        Vec3f vel;
+        s16 scale = (s16)CLAMP(((Rand_ZeroOne() - 0.5f) * 11.0f + 13.0f) * size, 4.0f, 120.0f);
+
+        pos.x = at->x + Rand_CenteredFloat(half * 1.4f);
+        pos.y = at->y + Rand_CenteredFloat(half * 1.4f);
+        pos.z = at->z + Rand_CenteredFloat(half * 1.4f);
+        vel.x = Rand_CenteredFloat(14.0f) - thisx->velocity.x * 0.25f;
+        vel.y = Rand_ZeroOne() * 14.0f + 4.0f;
+        vel.z = Rand_CenteredFloat(14.0f) - thisx->velocity.z * 0.25f;
+        EffectSsKakera_Spawn(play, &pos, &vel, at, -550, (Rand_ZeroOne() < 0.3f) ? 65 : 64, 15, 15, 0, scale, 2, 16,
+                             100, KAKERA_COLOR_NONE, OBJECT_GAMEPLAY_DANGEON_KEEP, gBrownFragmentDL);
+    }
+    func_80033480(play, at, half * 2.5f, 8, 150, 20, 1); // (a cloud of dust)
+    Actor_RequestQuakeAndRumble(thisx, play, (half > 45.0f) ? 4 : 2, (half > 45.0f) ? 14 : 8);
+    Audio_PlayActorSound2(thisx, NA_SE_EV_WALL_BROKEN);
+    Audio_PlayActorSound2(thisx, NA_SE_EV_BLOCK_BOUND);
+
+    thisx->draw = NULL;
+    thisx->velocity.x = thisx->velocity.y = thisx->velocity.z = 0.0f;
+    this->gdfTimer = 0;
+    this->actionFunc = ObjOshihiki_GdfGone;
+}
+
+void ObjOshihiki_GdfFly(ObjOshihiki* this, PlayState* play) {
+    Actor* thisx = &this->dyna.actor;
+    f32 half = this->gdfHalf;
+    Vec3f center = thisx->world.pos;
+    Vec3f ahead;
+    Vec3f hit;
+    CollisionPoly* poly;
+    s32 bgId;
+    f32 speed = sqrtf(SQ(thisx->velocity.x) + SQ(thisx->velocity.z));
+
+    this->gdfTimer++;
+    center.y += half;
+    // What it's about to hit: a wall ahead (its near face), or the floor under it as it comes down
+    ahead = center;
+    if (speed > 0.01f) {
+        ahead.x += thisx->velocity.x * (1.0f + half / speed);
+        ahead.z += thisx->velocity.z * (1.0f + half / speed);
+    }
+    ahead.y += thisx->velocity.y;
+    if (BgCheck_EntityLineTest1(&play->colCtx, &center, &ahead, &hit, &poly, true, false, true, true, &bgId)) {
+        ObjOshihiki_GdfCrumble(this, play, &hit);
+        return;
+    }
+    ahead = center;
+    ahead.y += thisx->velocity.y - half - 2.0f;
+    if ((thisx->velocity.y < 0.0f) &&
+        BgCheck_EntityLineTest1(&play->colCtx, &center, &ahead, &hit, &poly, false, true, false, true, &bgId)) {
+        ObjOshihiki_GdfCrumble(this, play, &center);
+        return;
+    }
+    if (this->gdfTimer > 60) {
+        ObjOshihiki_GdfCrumble(this, play, &center);
+        return;
+    }
+    thisx->world.pos.x += thisx->velocity.x;
+    thisx->world.pos.y += thisx->velocity.y;
+    thisx->world.pos.z += thisx->velocity.z;
+    thisx->velocity.y = MAX(thisx->velocity.y + GdfTune("block.kick_gravity", -1.6f), -30.0f);
+    thisx->shape.rot.x += this->gdfSpin.x;
+    thisx->shape.rot.y += this->gdfSpin.y;
+    thisx->shape.rot.z += this->gdfSpin.z;
+}
+
+void ObjOshihiki_GdfGone(ObjOshihiki* this, PlayState* play) {
+    Actor* thisx = &this->dyna.actor;
+    Player* player = GET_PLAYER(play);
+    Vec3f dust;
+
+    // Reformed where it was placed, once no one stands there
+    if (++this->gdfTimer < (s16)GdfTune("block.respawn_frames", 100.0f)) {
+        return;
+    }
+    if (Math_Vec3f_DistXZ(&player->actor.world.pos, &this->gdfStart) < this->gdfHalf * 1.5f + 30.0f) {
+        return;
+    }
+    thisx->world.pos = thisx->prevPos = thisx->home.pos = this->gdfStart;
+    thisx->shape.rot.x = thisx->shape.rot.z = 0;
+    thisx->shape.rot.y = thisx->world.rot.y = thisx->home.rot.y;
+    this->dyna.unk_150 = 0.0f;
+    func_8003EC50(play, &play->colCtx.dyna, this->dyna.bgId);
+    thisx->draw = ObjOshihiki_Draw;
+    ObjOshihiki_ResetFloors(this);
+    ObjOshihiki_SetupOnActor(this, play);
+    dust = this->gdfStart;
+    func_80033480(play, &dust, this->gdfHalf * 2.0f, 6, 120, 25, 1);
+    Audio_PlayActorSound2(thisx, NA_SE_EV_BLOCK_BOUND);
 }
