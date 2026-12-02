@@ -8,6 +8,7 @@
 #include <string.h>
 #include "overlays/actors/ovl_Boss_Ganon/z_boss_ganon.h"
 #include "soh/OTRGlobals.h"
+#include "soh/frame_interpolation.h"
 #include "soh/ResourceManagerHelpers.h"
 #include <libultraship/bridge/resourcebridge.h>
 #include "soh/Enhancements/Graphics/LinkGanonCape.h"
@@ -1974,6 +1975,21 @@ void EnGanonMant_DrawCloak(PlayState* play, EnGanonMant* this) {
 
     // set vertices, vertices are double buffered to prevent
     // modification of vertices as they are being drawn
+    // SoH: the cloth itself moves at the display's frame rate (60 fps and above): its simulation runs at the game's 20,
+    // and each frame drawn in between blends its vertices from the last pose to this one (cape.smooth 0: in 20 fps steps)
+    if (GdfTune("cape.smooth", 1.0f) != 0.0f) {
+        Vtx* cur = NULL;
+
+        if (this->ownVertices && (EnGanonMant_GetOwnVertices(this) != NULL)) {
+            cur = EnGanonMant_GetOwnVertices(this);
+        } else {
+            cur = ResourceMgr_LoadVtxByName(
+                SEGMENTED_TO_VIRTUAL((this->frameTimer % 2 != 0) ? gMant1Vtx : gMant2Vtx));
+        }
+        if (cur != NULL) {
+            FrameInterpolation_RecordSkinnedLimb(this, cur, GANON_MANT_NUM_VTX);
+        }
+    }
     if (this->ownVertices && (EnGanonMant_GetOwnVertices(this) != NULL)) {
         gSPSegment(POLY_OPA_DISP++, 0x0C, EnGanonMant_GetOwnVertices(this));
     } else if (this->frameTimer % 2 != 0) {
