@@ -144,7 +144,7 @@ static s16 sGdfBreakYaw;        // the way to it (he turns to it as he steps in)
 static u8 sGdfTridentWhirring = false; // its flying sound is playing
 static f32 sGdfTridentWind = 0.0f;      // the trident stance's wind in his cape (0 still, 1 full)
 static u8 sGdfTridentStance = false;    // he holds his trident drawn (set each frame by his update)
-static f32 sGdfCapeWindOn = 0.0f;       // the wind in his cape (0-1): the trident stance full, his others as cape_wind.*
+static u8 sGdfCapeWindOn = false;       // the wind in his cape: the trident stance, and (cape_wind.*) his others
 extern PlayState* gPlayState;
 // The weather's wind (random, outdoors; next to none indoors): where it blows from now, how hard, and where it's going
 static f32 sGdfWeatherYaw = 0.0f;
@@ -157,7 +157,7 @@ static s16 sGdfWeatherGust = 0;
 // Each place's own wind: how hard it blows steadily, how often a gust comes and how hard, and any rising air
 typedef struct {
     s16 scene;
-    const char* name; // its key: wind.scene.<name> = [steady, gust chance, gust, updraft]
+    const char* name; // its key: wind.scene.<name> = [steady, gust chance, gust, updraft] (any one -1: the general value)
     f32 steady;
     f32 gustChance;
     f32 gust;
@@ -199,6 +199,75 @@ static const GdfSceneWind sGdfSceneWinds[] = {
     { SCENE_INSIDE_GANONS_CASTLE, "inside_ganons_castle", 0.15f, 0.008f, 0.8f, 0.0f }, // its barriers' magic
     { SCENE_GANONS_TOWER, "ganons_tower", 0.15f, 0.008f, 0.7f, 0.0f },
     { SCENE_GANONDORF_BOSS, "tower_top", 0.3f, 0.01f, 0.9f, 0.0f },      // the open windows high up
+    // Everywhere else: the general wind (wind.outdoor / wind.indoor) until you set its own (-1: the general value)
+    { SCENE_DEKU_TREE, "deku_tree", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_JABU_JABU, "jabu_jabu", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_GERUDO_TRAINING_GROUND, "gerudo_training_ground", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_THIEVES_HIDEOUT, "thieves_hideout", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_GANONS_TOWER_COLLAPSE_INTERIOR, "ganons_tower_collapse_interior", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_INSIDE_GANONS_CASTLE_COLLAPSE, "inside_ganons_castle_collapse", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_TREASURE_BOX_SHOP, "treasure_box_shop", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_DEKU_TREE_BOSS, "deku_tree_boss", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_DODONGOS_CAVERN_BOSS, "dodongos_cavern_boss", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_JABU_JABU_BOSS, "jabu_jabu_boss", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_FOREST_TEMPLE_BOSS, "forest_temple_boss", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_FIRE_TEMPLE_BOSS, "fire_temple_boss", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_WATER_TEMPLE_BOSS, "water_temple_boss", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_SHADOW_TEMPLE_BOSS, "shadow_temple_boss", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_MARKET_ENTRANCE_DAY, "market_entrance_day", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_MARKET_ENTRANCE_NIGHT, "market_entrance_night", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_MARKET_ENTRANCE_RUINS, "market_entrance_ruins", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_BACK_ALLEY_DAY, "back_alley_day", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_BACK_ALLEY_NIGHT, "back_alley_night", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_MARKET_DAY, "market_day", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_MARKET_NIGHT, "market_night", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_MARKET_RUINS, "market_ruins", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_TEMPLE_OF_TIME_EXTERIOR_DAY, "temple_of_time_exterior_day", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_TEMPLE_OF_TIME_EXTERIOR_NIGHT, "temple_of_time_exterior_night", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_TEMPLE_OF_TIME_EXTERIOR_RUINS, "temple_of_time_exterior_ruins", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_KNOW_IT_ALL_BROS_HOUSE, "know_it_all_bros_house", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_TWINS_HOUSE, "twins_house", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_MIDOS_HOUSE, "midos_house", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_SARIAS_HOUSE, "sarias_house", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_KAKARIKO_CENTER_GUEST_HOUSE, "kakariko_center_guest_house", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_BACK_ALLEY_HOUSE, "back_alley_house", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_BAZAAR, "bazaar", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_KOKIRI_SHOP, "kokiri_shop", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_GORON_SHOP, "goron_shop", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_ZORA_SHOP, "zora_shop", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_POTION_SHOP_KAKARIKO, "potion_shop_kakariko", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_POTION_SHOP_MARKET, "potion_shop_market", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_BOMBCHU_SHOP, "bombchu_shop", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_HAPPY_MASK_SHOP, "happy_mask_shop", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_LINKS_HOUSE, "links_house", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_DOG_LADY_HOUSE, "dog_lady_house", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_STABLE, "stable", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_IMPAS_HOUSE, "impas_house", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_LAKESIDE_LABORATORY, "lakeside_laboratory", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_CARPENTERS_TENT, "carpenters_tent", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_GRAVEKEEPERS_HUT, "gravekeepers_hut", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_GREAT_FAIRYS_FOUNTAIN_MAGIC, "great_fairys_fountain_magic", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_FAIRYS_FOUNTAIN, "fairys_fountain", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_GREAT_FAIRYS_FOUNTAIN_SPELLS, "great_fairys_fountain_spells", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_GROTTOS, "grottos", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_REDEAD_GRAVE, "redead_grave", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_GRAVE_WITH_FAIRYS_FOUNTAIN, "grave_with_fairys_fountain", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_ROYAL_FAMILYS_TOMB, "royal_familys_tomb", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_SHOOTING_GALLERY, "shooting_gallery", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_TEMPLE_OF_TIME, "temple_of_time", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_CHAMBER_OF_THE_SAGES, "chamber_of_the_sages", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_CASTLE_COURTYARD_GUARDS_DAY, "castle_courtyard_guards_day", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_CASTLE_COURTYARD_GUARDS_NIGHT, "castle_courtyard_guards_night", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_WINDMILL_AND_DAMPES_GRAVE, "windmill_and_dampes_grave", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_FISHING_POND, "fishing_pond", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_CASTLE_COURTYARD_ZELDA, "castle_courtyard_zelda", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_BOMBCHU_BOWLING_ALLEY, "bombchu_bowling_alley", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_LON_LON_BUILDINGS, "lon_lon_buildings", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_MARKET_GUARD_HOUSE, "market_guard_house", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_POTION_SHOP_GRANNY, "potion_shop_granny", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_HOUSE_OF_SKULLTULA, "house_of_skulltula", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_ZORAS_DOMAIN, "zoras_domain", -1.0f, -1.0f, -1.0f, -1.0f },
+    { SCENE_GORON_CITY, "goron_city", -1.0f, -1.0f, -1.0f, -1.0f },
 };
 
 // A random wind for the weather: in each place as that place's air is (above), anywhere else outdoors a wandering
@@ -232,10 +301,23 @@ static void BossGanon_Player_UpdateWeather(EnGanonMant* cape) {
             char key[64];
 
             snprintf(key, sizeof(key), "wind.scene.%s", w->name);
-            steady = GdfTuneAt(key, 0, w->steady);
-            gustChance = GdfTuneAt(key, 1, w->gustChance);
-            gustStr = GdfTuneAt(key, 2, w->gust);
-            updraft = GdfTuneAt(key, 3, w->updraft);
+            f32 v;
+
+            snprintf(key, sizeof(key), "wind.scene.%s", w->name);
+            // (a gust's strength follows this place's steady wind unless it's set itself)
+            if ((v = GdfTuneAt(key, 0, w->steady)) >= 0.0f) {
+                gustStr *= (steady > 0.0f) ? (v / steady) : 0.0f;
+                steady = v;
+            }
+            if ((v = GdfTuneAt(key, 1, w->gustChance)) >= 0.0f) {
+                gustChance = v;
+            }
+            if ((v = GdfTuneAt(key, 2, w->gust)) >= 0.0f) {
+                gustStr = v;
+            }
+            if ((v = GdfTuneAt(key, 3, w->updraft)) >= 0.0f) {
+                updraft = v;
+            }
             break;
         }
     }
@@ -793,7 +875,7 @@ static void BossGanon_Player_UpdateCloak(BossGanon* this) {
         // The trident stance: a wind that never stops. His cape streams out behind him and flutters there, in gusts,
         // never falling back to the ground while he holds it
         Math_ApproachF(&sGdfTridentWind,
-                       !cloak ? sGdfCapeWindOn : 0.0f,
+                       (sGdfCapeWindOn && !cloak) ? 1.0f : 0.0f,
                        1.0f, 0.05f);
         // The Royal Cape's hem spread wider, everywhere (the Fire and Ice Mantles flare wide enough already)
         if (!cloak && !BossGanon_Player_ZoraLook() && !BossGanon_Player_GoronLook()) {
@@ -16669,11 +16751,10 @@ static void BossGanon_Player_Update_Impl(Actor* thisx, PlayState* play) {
     sGdfTridentStance = BossGanon_Player_HasTrident() && (sPlayerSwordState == GDF_SWORD_DRAWN);
     // The wind in his cape: always with the trident drawn; in the dark aura stance and his normal stance (nothing
     // drawn) as the cape_wind keys say
-    // (the cape_wind keys are its strength there: 1 as the trident stance's, 0.3 a third of it, 0 none)
-    sGdfCapeWindOn = sGdfTridentStance    ? 1.0f
-                     : sPlayerDarkAuraMode ? CLAMP(GdfTune("cape_wind.dark_aura", 1.0f), 0.0f, 1.0f)
-                     : (sPlayerSwordState == GDF_SWORD_OFF) ? CLAMP(GdfTune("cape_wind.normal", 1.0f), 0.0f, 1.0f)
-                                                            : 0.0f;
+    sGdfCapeWindOn = sGdfTridentStance ||
+                     (sPlayerDarkAuraMode && (GdfTune("cape_wind.dark_aura", 1.0f) != 0.0f)) ||
+                     (!sPlayerDarkAuraMode && (sPlayerSwordState == GDF_SWORD_OFF) &&
+                      (GdfTune("cape_wind.normal", 1.0f) != 0.0f));
     this->shockGlow = false;
     this->unk_1A2++;
     this->unk_1A4++;
