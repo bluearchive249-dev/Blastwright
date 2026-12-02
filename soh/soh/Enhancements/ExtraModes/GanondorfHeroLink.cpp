@@ -1086,20 +1086,11 @@ bool IntroFrame(PlayState* play, Player* hero, Input* input) {
         Anim(play, hero, gPlayerAnim_link_fighter_wait_long, true, -3.0f);
         sIntro.anim = hero->skelAnime.animation;
     }
-    {
-        Vec3f probe = hero->actor.world.pos;
-        CollisionPoly* poly;
-        s32 bgId;
-        f32 floorY;
-
-        probe.y += 60.0f;
-        floorY = BgCheck_EntityRaycastFloor3(&play->colCtx, &poly, &bgId, &probe);
-        if (floorY > (BGCHECK_Y_MIN + 1.0f)) {
-            hero->actor.world.pos.y = floorY;
-            hero->actor.velocity.y = 0.0f;
-            hero->actor.bgCheckFlags |= BGCHECKFLAG_GROUND;
-        }
-    }
+    // (held level with the room's floor, as the game holds Link in its own intro: the floor under the top of the
+    // stairs, where he comes in, isn't the room's)
+    hero->actor.world.pos.y = GdfTune("hero.intro_y", 0.0f);
+    hero->actor.velocity.y = 0.0f;
+    hero->actor.bgCheckFlags |= BGCHECKFLAG_GROUND;
     hero->actor.home.pos = hero->actor.world.pos;
 
     // Ganondorf: playing; stopping; standing up; rising into the middle, laughing
@@ -1194,7 +1185,23 @@ void RegisterHeroLink() {
         sOrganFading = false;
         sIntro = HeroIntro(); // (its camera went with the old scene)
     });
-    GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerUpdate>([]() { SpawnPendingHero(); });
+    GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerUpdate>([]() {
+        SpawnPendingHero();
+        // (the intro can't outlive him: if he's gone, or it runs far too long, it ends and the fight is on)
+        static s32 sIntroFrames = 0;
+        PlayState* play = gPlayState;
+
+        if (!sIntro.active || (play == nullptr)) {
+            sIntroFrames = 0;
+            return;
+        }
+        sIntroFrames++;
+        if (((sIntroFrames > 30) && ((u32)(play->gameplayFrames - sH.seenFrame) > 20)) ||
+            (sIntroFrames > Tune("hero.intro_max", 900.0f, 100, 5000))) {
+            sIntroFrames = 0;
+            EndIntro(play);
+        }
+    });
 }
 
 RegisterShipInitFunc initFunc(RegisterHeroLink, {});
