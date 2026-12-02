@@ -1009,6 +1009,22 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
         KeepToEdge(play, hero, input);
         return;
     }
+    // Ganondorf on the floor: he closes in. (Dark Link's own fencing only mirrors the player's moves, so with
+    // Ganondorf standing still he'd stand still too, out of reach, and never strike.) Straight in from afar, then
+    // circling in to his sword's reach
+    if (ready && (sH.spin == 0) && (d > GdfTune("hero.sword_range", 100.0f) * GdfTune("hero.close_in", 0.8f))) {
+        s16 to = hero->actor.yawTowardsPlayer;
+
+        if (d < 220.0f) {
+            if (--sH.strafe <= -90) {
+                sH.strafe = 90;
+            }
+            to += (s16)((sH.strafe > 0) ? 0x1400 : -0x1400); // (in at an angle, round his guard)
+        }
+        hero->actor.shape.rot.y = hero->actor.yawTowardsPlayer;
+        SetStick(play, input, to, (d > 250.0f) ? 127.0f : GdfTune("hero.close_in_speed", 90.0f));
+        input->cur.button |= BTN_Z; // (facing him as he comes)
+    }
     // Up close he presses the attack: slashes, and combos as he keeps at it
     if (ready && (sH.spin == 0) && (d < GdfTune("hero.sword_range", 100.0f)) &&
         (Rand_ZeroOne() < GdfTune("hero.sword_chance", 0.2f))) {
