@@ -25,6 +25,7 @@ extern "C" {
 #include "overlays/actors/ovl_Magic_Fire/z_magic_fire.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
 #include "GanondorfTuning.h"
+#include "PlayAsGanondorf.h"
 #include "GanondorfHeroLink.h"
 #include "GanondorfHeroTitle.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
@@ -516,6 +517,38 @@ void KeepToEdge(PlayState* play, Player* hero, Input* input) {
 }
 
 // His Light Arrows reaching Ganondorf aloft (whom nothing touches then): struck down
+// Where his arrow will be this frame, from where it is: does it reach Ganondorf's body (a column from his feet to his
+// head)? (Arrows fly faster than his body is wide, so where it is now isn't enough)
+bool ArrowReaches(Actor* a, Player* player) {
+    Vec3f from = a->world.pos;
+    Vec3f step = a->velocity;
+    f32 len2;
+    f32 t = 0.0f;
+    f32 dx;
+    f32 dz;
+    f32 y;
+    f32 r = GdfTune("hero.arrow_body_radius", 45.0f);
+
+    if ((SQ(step.x) + SQ(step.y) + SQ(step.z)) < 1.0f) {
+        f32 cp = Math_CosS(a->world.rot.x);
+
+        step.x = Math_SinS(a->world.rot.y) * cp * a->speedXZ;
+        step.y = -Math_SinS(a->world.rot.x) * a->speedXZ;
+        step.z = Math_CosS(a->world.rot.y) * cp * a->speedXZ;
+    }
+    len2 = SQ(step.x) + SQ(step.z);
+    if (len2 > 0.0001f) {
+        t = ((player->actor.world.pos.x - from.x) * step.x + (player->actor.world.pos.z - from.z) * step.z) / len2;
+        t = CLAMP(t, 0.0f, 1.0f);
+    }
+    dx = from.x + step.x * t - player->actor.world.pos.x;
+    dz = from.z + step.z * t - player->actor.world.pos.z;
+    y = from.y + step.y * t - player->actor.world.pos.y;
+    return (SQ(dx) + SQ(dz) < SQ(r)) && (y > -10.0f) && (y < GdfTune("hero.arrow_body_height", 130.0f));
+}
+
+// His arrows at Ganondorf. The cape held up (R) stops every one of them; a Light Arrow stuns him (the classic rules);
+// any other arrow, unless he's stunned already, glances off him harmlessly
 void LightArrowsReach(PlayState* play) {
     Player* player = GET_PLAYER(play);
     Vec3f chest = player->actor.world.pos;
@@ -526,7 +559,30 @@ void LightArrowsReach(PlayState* play) {
             a = nullptr;
             continue;
         }
-        if ((a->params == ARROW_LIGHT) && (Math_Vec3f_DistXYZ(&a->world.pos, &chest) < 70.0f) && Classic()) {
+        if (!ArrowReaches(a, player) && (Math_Vec3f_DistXYZ(&a->world.pos, &chest) >= 70.0f)) {
+            continue;
+        }
+        if (PlayAsGanondorf_IsCapeShielding() && (Tune("hero.cape_blocks_arrows", 1.0f, 0, 1) != 0)) {
+            // Turned aside by his cape
+            Vec3f at = a->world.pos;
+
+            EffectSsHitMark_SpawnFixedScale(play, 1, &at);
+            Audio_PlayActorSound2(&player->actor, NA_SE_IT_SHIELD_REFLECT_SW);
+            Actor_Kill(a);
+            a = nullptr;
+            continue;
+        }
+        if ((a->params != ARROW_LIGHT) && Classic() && (sH.stunT == 0)) {
+            // It glances off him: only a stunned Ganondorf can be hurt
+            Vec3f at = a->world.pos;
+
+            EffectSsHitMark_SpawnFixedScale(play, 0, &at);
+            Audio_PlayActorSound2(&player->actor, NA_SE_IT_SHIELD_BOUND);
+            Actor_Kill(a);
+            a = nullptr;
+            continue;
+        }
+        if ((a->params == ARROW_LIGHT) && Classic()) {
             EffectSsHitMark_SpawnFixedScale(play, 3, &chest);
             Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
             GdfHero_StunGanondorf(play);
