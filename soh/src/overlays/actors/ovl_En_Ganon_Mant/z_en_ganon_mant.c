@@ -533,22 +533,31 @@ void EnGanonMant_UpdateStrand(PlayState* play, EnGanonMant* this, Vec3f* root, V
                     d = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
                     crossed = (SQ(mx - (cap->a.x + abx * mt)) + SQ(my - (cap->a.y + aby * mt)) +
                                SQ(mz - (cap->a.z + abz * mt))) < SQ(cap->r);
-                    if ((d < cap->r) || crossed) {
-                        // SoH: out on the side it came from, not the nearest: the wind can't push it through him and
-                        // out of his front (only round him, the way cloth goes)
-                        {
-                            f32 ox = x - (cap->a.x + abx * t);
-                            f32 oy = y - (cap->a.y + aby * t);
-                            f32 oz = z - (cap->a.z + abz * t);
-                            f32 od = sqrtf(SQ(ox) + SQ(oy) + SQ(oz));
+                    {
+                        f32 aw = SQ(cap->away.x) + SQ(cap->away.y) + SQ(cap->away.z);
 
-                            if (od > cap->r * 0.5f) {
-                                dx = ox;
-                                dy = oy;
-                                dz = oz;
-                                d = od;
-                            }
+                        // (a step right through him only counts where the cloth has a side to be kept on)
+                        if (aw < 0.0001f) {
+                            crossed = false;
                         }
+                    }
+                    if ((d < cap->r) || crossed) {
+                        // SoH: out on the side it belongs: behind his body. The way out is measured against his body as
+                        // it is now (as he turns, his back turns with him), so the cloth can't be held in his front or
+                        // inside him; it's carried round to his back, or out at his sides, the way a cape swings
+                        f32 f = dx * cap->away.x + dy * cap->away.y + dz * cap->away.z;
+
+                        if (f < 0.0f) {
+                            dx -= 2.0f * f * cap->away.x;
+                            dy -= 2.0f * f * cap->away.y;
+                            dz -= 2.0f * f * cap->away.z;
+                        }
+                        if (d < 0.001f) {
+                            dx = cap->away.x;
+                            dy = cap->away.y;
+                            dz = cap->away.z;
+                        }
+                        d = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
                         if (d < 0.001f) {
                             // (right on the bone: out the way the strand hangs from its root)
                             dx = pos->x - root->x;

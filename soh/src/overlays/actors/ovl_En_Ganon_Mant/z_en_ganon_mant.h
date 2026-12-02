@@ -31,6 +31,7 @@ typedef struct {
     Vec3f a;
     Vec3f b;
     f32 r;
+    Vec3f away; // the side the cloth belongs on (his back, for his body; zero: whichever side is nearest)
 } GanonMantCapsule;
 
 typedef struct {

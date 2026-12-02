@@ -856,6 +856,9 @@ static void BossGanon_Player_CapeBody(void) {
         { 2, -1, 2300, "cape.body_shoulder", 900 }, { 6, -1, 2300, "cape.body_shoulder", 900 },
     };
     f32 all = GdfTune("cape.body_radius", 1.0f);
+    // (his back: behind the way he faces)
+    Vec3f back = { -Math_SinS(sPlayerGanondorf->actor.shape.rot.y), 0.0f,
+                   -Math_CosS(sPlayerGanondorf->actor.shape.rot.y) };
     s32 i;
 
     for (i = 0; i < GDF_CAPE_BODY; i++) {
@@ -866,6 +869,13 @@ static void BossGanon_Player_CapeBody(void) {
         sGdfCapeBody[i].b = (sParts[i].to >= 0) ? BossGanon_Player_LimbPoint(sParts[i].to, 0.0f)
                                                 : BossGanon_Player_LimbPoint(sParts[i].limb, sParts[i].len);
         sGdfCapeBody[i].r = (GdfTune(sParts[i].key, sParts[i].radius) + 150.0f) * scale * all;
+        // His torso, pelvis and legs keep it behind him; his shoulders, arms and hands, out whichever side is nearest
+        // (it drapes over them)
+        if ((sParts[i].limb == 1) || (sParts[i].limb >= 18)) {
+            sGdfCapeBody[i].away = back;
+        } else {
+            sGdfCapeBody[i].away = sZeroVec;
+        }
     }
 }
 
