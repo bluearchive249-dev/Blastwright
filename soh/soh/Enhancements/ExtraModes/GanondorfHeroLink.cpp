@@ -1251,7 +1251,7 @@ void SpawnPendingHero() {
         // The Light arena: he stands across from Ganondorf, and the fight is on
         sArenaHero = false;
         Actor* hero = Actor_Spawn(&play->actorCtx, play, ACTOR_EN_TORCH2, GdfTuneAt("arena.hero_start", 0, 0.0f),
-                                  GdfTuneAt("arena.hero_start", 1, 60.0f), GdfTuneAt("arena.hero_start", 2, -2500.0f),
+                                  GdfTuneAt("arena.hero_start", 1, 20.0f), GdfTuneAt("arena.hero_start", 2, -900.0f),
                                   0, 0, 0, GDF_HERO_PARAMS);
         if (hero != nullptr) {
             sIntro.finished = true;

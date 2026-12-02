@@ -2818,8 +2818,8 @@ void ArenaLayout() {
     A.fogNear = (s16)GdfTune("arena.fog_near", 996.0f);
     A.fogFar = (s16)GdfTune("arena.fog_far", 12800.0f);
     A.music = (u16)GdfTune("arena.music", (f32)NA_BGM_GANONDORF_BOSS);
-    A.spawn = { GdfTuneAt("arena.player_start", 0, 0.0f), GdfTuneAt("arena.player_start", 1, 60.0f),
-                GdfTuneAt("arena.player_start", 2, 2500.0f) };
+    A.spawn = { GdfTuneAt("arena.player_start", 0, 0.0f), GdfTuneAt("arena.player_start", 1, 20.0f),
+                GdfTuneAt("arena.player_start", 2, 900.0f) };
     A.spawnYaw = (s16)0x8000;
 }
 

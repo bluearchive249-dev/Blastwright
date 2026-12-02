@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Grimsfrost. All rights reserved. No copying, editing or additions, by people or AI tools, without the author's written consent. See AI-POLICY.md.
 // SoH: "Play as Ganondorf", the Light arena (the Hero's second phase). In the blank area the Map Editor's custom areas
 // use (SCENE_SASATEST), built from the game's own pieces:
-//  - the ground and the six Sages' daises: the Chamber of Sages' own collision, spread five times as wide (x and z;
-//    heights as they are), its slopes and walls given their new facing;
-//  - drawn: the Chamber's platform (its room's model) spread the same way, the Chamber's sky round it all, and a ring
-//    of the Temple of Time's pillars (from its entrance hall) round the rim.
+//  - the ground: the Chamber of Sages' own collision (its middle, where Link stands), spread five times as wide (x and
+//    z; heights as they are), its walls given their new facing;
+//  - the Sages' five floating daises: ground to land on, made from the platform's own model (each disc's top);
+//  - the pillars: each one solid, round its foot;
+//  - drawn: the Chamber's platform (its room's model) spread the same way, the Chamber's sky round it all, and the
+//    Temple of Time's pillars (from its entrance hall) at the corners of the middle's rim.
 // Every size and place is a "arena.*" tuning key.
 #include "soh/ActorDB.h"
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
@@ -12,7 +14,14 @@
 #include "soh/ShipInit.hpp"
 #include "soh/frame_interpolation.h"
 #include <vector>
+#include <algorithm>
+#include <map>
+#include <memory>
 #include <cmath>
+#include <ship/Context.h>
+#include <ship/resource/ResourceManager.h>
+#include <fast/resource/type/Vertex.h>
+#include "soh/resource/type/Array.h"
 
 extern "C" {
 #include "z64.h"
@@ -27,6 +36,7 @@ extern PlayState* gPlayState;
 // The game's own pieces (resource names)
 #define ARENA_COL "__OTR__scenes/shared/kenjyanoma_scene/kenjyanoma_sceneCollisionHeader_00359C"
 #define ARENA_PLATFORM_DL "__OTR__scenes/shared/kenjyanoma_scene/kenjyanoma_room_0DL_001608"
+#define ARENA_PLATFORM_VTX "scenes/shared/kenjyanoma_scene/kenjyanoma_room_0Vtx_000310"
 #define ARENA_SKY_DL "__OTR__scenes/shared/kenjyanoma_scene/kenjyanoma_room_0DL_010CD8"
 #define ARENA_PILLAR_DL "__OTR__scenes/shared/tokinoma_scene/tokinoma_room_1DL_0010E0"
 // (that pillar stands in the Temple's entrance hall, its foot at x -400, y -40, z 1761)
@@ -45,6 +55,126 @@ std::vector<CollisionPoly> sPolys;
 
 f32 Spread() {
     return GdfTune("arena.spread", 5.0f);
+}
+
+// The pillars: how many, how far out, how big, and the first one's angle (degrees; 30: at the middle's corners)
+s32 PillarCount() {
+    return CLAMP((s32)GdfTune("arena.pillars", 6.0f), 0, 64);
+}
+f32 PillarAngle(s32 i) {
+    return (f32)((2.0 * M_PI * i) / MAX(PillarCount(), 1) + GdfTune("arena.pillar_angle", 30.0f) * (M_PI / 180.0));
+}
+
+s16 AddVtx(f32 x, f32 y, f32 z) {
+    sVtx.push_back({ (s16)CLAMP(x, -32000.0f, 32000.0f), (s16)CLAMP(y, -32000.0f, 32000.0f),
+                     (s16)CLAMP(z, -32000.0f, 32000.0f) });
+    return (s16)(sVtx.size() - 1);
+}
+
+// A triangle of our own: its facing worked out from its points (counter-clockwise seen from the side it faces)
+void AddPoly(s16 ia, s16 ib, s16 ic, u16 type) {
+    size_t a = (size_t)ia, b = (size_t)ib, c = (size_t)ic;
+
+    Vec3f pa = { (f32)sVtx[a].x, (f32)sVtx[a].y, (f32)sVtx[a].z };
+    Vec3f pb = { (f32)sVtx[b].x, (f32)sVtx[b].y, (f32)sVtx[b].z };
+    Vec3f pc = { (f32)sVtx[c].x, (f32)sVtx[c].y, (f32)sVtx[c].z };
+    f32 ux = pb.x - pa.x, uy = pb.y - pa.y, uz = pb.z - pa.z;
+    f32 vx = pc.x - pa.x, vy = pc.y - pa.y, vz = pc.z - pa.z;
+    f32 nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    f32 l = sqrtf(SQ(nx) + SQ(ny) + SQ(nz));
+    CollisionPoly p = {};
+
+    if (l < 0.0001f) {
+        return;
+    }
+    nx /= l;
+    ny /= l;
+    nz /= l;
+    p.type = type;
+    p.flags_vIA = (u16)ia;
+    p.flags_vIB = (u16)ib;
+    p.vIC = (u16)ic;
+    p.normal.x = (s16)(nx * 32767.0f);
+    p.normal.y = (s16)(ny * 32767.0f);
+    p.normal.z = (s16)(nz * 32767.0f);
+    p.dist = (s16)CLAMP(-(nx * pa.x + ny * pa.y + nz * pa.z), -32768.0f, 32767.0f);
+    sPolys.push_back(p);
+}
+
+// The Sages' daises: in the platform's model each is a flat disc of points round a middle one, all at one height,
+// away from the middle of the room. Each becomes a fan of floor, spread as the model is.
+void AddDaises(f32 k, u16 type) {
+    auto res = Ship::Context::GetRawInstance()->GetResourceManager()->LoadResource(ARENA_PLATFORM_VTX);
+    Vtx* vtx = nullptr;
+    size_t count = 0;
+
+    if (auto v = std::dynamic_pointer_cast<Fast::Vertex>(res)) {
+        vtx = (Vtx*)v->VertexList.data();
+        count = v->VertexList.size();
+    } else if (auto arr = std::dynamic_pointer_cast<SOH::Array>(res)) {
+        vtx = (Vtx*)arr->Vertices.data();
+        count = arr->Vertices.size();
+    }
+    if (vtx == nullptr) {
+        return;
+    }
+    std::map<s16, std::vector<Vec3f>> byHeight;
+    for (size_t i = 0; i < count; i++) {
+        byHeight[vtx[i].v.ob[1]].push_back({ (f32)vtx[i].v.ob[0], (f32)vtx[i].v.ob[1], (f32)vtx[i].v.ob[2] });
+    }
+    for (auto& [y, pts] : byHeight) {
+        if ((pts.size() < 8) || (pts.size() > 32)) {
+            continue;
+        }
+        Vec3f c = { 0.0f, (f32)y, 0.0f };
+        f32 rad = 0.0f;
+        for (Vec3f& p : pts) {
+            c.x += p.x / (f32)pts.size();
+            c.z += p.z / (f32)pts.size();
+        }
+        for (Vec3f& p : pts) {
+            rad = MAX(rad, sqrtf(SQ(p.x - c.x) + SQ(p.z - c.z)));
+        }
+        if ((rad > 400.0f) || (sqrtf(SQ(c.x) + SQ(c.z)) < 400.0f)) {
+            continue; // the middle's own rings, or the wide see-through walls round it all
+        }
+        // (the rim's points in order round it, a fan from the middle)
+        std::vector<std::pair<f32, Vec3f>> rim;
+        for (Vec3f& p : pts) {
+            if (sqrtf(SQ(p.x - c.x) + SQ(p.z - c.z)) > rad * 0.5f) {
+                rim.push_back({ atan2f(p.x - c.x, p.z - c.z), p });
+            }
+        }
+        std::sort(rim.begin(), rim.end(), [](auto& a, auto& b) { return a.first < b.first; });
+        if (rim.size() < 3) {
+            continue;
+        }
+        s16 mid = AddVtx(c.x * k, c.y, c.z * k);
+        s16 first = AddVtx(rim[0].second.x * k, c.y, rim[0].second.z * k);
+        s16 prev = first;
+        for (size_t i = 1; i <= rim.size(); i++) {
+            s16 cur = (i < rim.size()) ? AddVtx(rim[i].second.x * k, c.y, rim[i].second.z * k) : first;
+            // (counter-clockwise from above: facing up)
+            AddPoly(mid, prev, cur, type);
+            prev = cur;
+        }
+    }
+}
+
+// A pillar: eight walls round its foot, facing out, its full height
+void AddPillar(f32 x, f32 z, f32 y0, f32 y1, f32 rad, u16 type) {
+    s16 lo[8], hi[8];
+
+    for (s32 i = 0; i < 8; i++) {
+        f32 a = (f32)(i * M_PI / 4.0);
+        lo[i] = AddVtx(x + sinf(a) * rad, y0, z + cosf(a) * rad);
+        hi[i] = AddVtx(x + sinf(a) * rad, y1, z + cosf(a) * rad);
+    }
+    for (s32 i = 0; i < 8; i++) {
+        s32 j = (i + 1) % 8;
+        AddPoly(lo[i], lo[j], hi[j], type);
+        AddPoly(lo[i], hi[j], hi[i], type);
+    }
 }
 } // namespace
 
@@ -84,6 +214,24 @@ extern "C" void GdfArena_MakeCollision(CollisionHeader* header) {
         p.normal.z = (s16)(nz * 32767.0f);
         p.dist = (s16)CLAMP(-(nx * a.x + ny * a.y + nz * a.z), -32768.0f, 32767.0f);
     }
+    u16 type = (sPolys.size() > 0) ? (u16)(sPolys[0].type) : 0;
+    for (const CollisionPoly& p : sPolys) {
+        if (p.normal.y > 30000) {
+            type = p.type; // (a floor's surface: the daises and pillars are the same stone)
+            break;
+        }
+    }
+    AddDaises(k, type);
+    {
+        f32 r = GdfTune("arena.pillar_radius", 1250.0f);
+        f32 ps = GdfTune("arena.pillar_scale", 2.5f);
+        f32 py = GdfTune("arena.pillar_y", 0.0f);
+        for (s32 i = 0; i < PillarCount(); i++) {
+            f32 a = PillarAngle(i);
+            AddPillar(sinf(a) * r, cosf(a) * r, py - 100.0f, py + 680.0f * ps, GdfTune("arena.pillar_solid", 70.0f) * ps,
+                      type);
+        }
+    }
     header->vtxList = sVtx.data();
     header->numVertices = (u16)sVtx.size();
     header->polyList = sPolys.data();
@@ -100,9 +248,9 @@ extern "C" void GdfArena_MakeCollision(CollisionHeader* header) {
 static void Arena_Draw(Actor* thisx, PlayState* play) {
     f32 k = Spread();
     f32 sky = GdfTune("arena.sky_scale", 4.0f);
-    s32 n = (s32)GdfTune("arena.pillars", 16.0f);
-    f32 r = GdfTune("arena.pillar_radius", 7300.0f);
-    f32 ps = GdfTune("arena.pillar_scale", 3.0f);
+    s32 n = PillarCount();
+    f32 r = GdfTune("arena.pillar_radius", 1250.0f);
+    f32 ps = GdfTune("arena.pillar_scale", 2.5f);
 
     u32 frames = play->gameplayFrames;
 
@@ -141,7 +289,7 @@ static void Arena_Draw(Actor* thisx, PlayState* play) {
     Matrix_Scale(k, 1.0f, k, MTXMODE_APPLY);
     gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
     gSPDisplayList(POLY_OPA_DISP++, (Gfx*)ARENA_PLATFORM_DL);
-    // The Temple of Time's pillars, in a ring round the rim, in the Temple's own light (its scene's colours,
+    // The Temple of Time's pillars, at the corners of the middle's rim, in the Temple's own light (its scene's colours,
     // func_80099BD8, by day)
     {
         Gfx* d = (Gfx*)Graph_Alloc(play->state.gfxCtx, 18 * sizeof(Gfx));
@@ -178,7 +326,7 @@ static void Arena_Draw(Actor* thisx, PlayState* play) {
         gSPEndDisplayList(d++);
     }
     for (s32 i = 0; i < n; i++) {
-        f32 a = (f32)((2.0f * M_PI * i) / MAX(n, 1));
+        f32 a = PillarAngle(i);
 
         Gfx_SetupDL_25Opa(play->state.gfxCtx);
         Matrix_Translate(sinf(a) * r, GdfTune("arena.pillar_y", 0.0f), cosf(a) * r, MTXMODE_NEW);
