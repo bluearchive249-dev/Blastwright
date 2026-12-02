@@ -40,6 +40,8 @@ extern "C" {
 #include "macros.h"
 #include "functions.h"
 #include "variables.h"
+#include "GanondorfTuning.h"
+#include "GanondorfLightArena.h"
 #include "seqcmd.h"
 #include "PlayAsGanondorf.h"
 extern PlayState* gPlayState;
@@ -2801,11 +2803,32 @@ void OnSpawnEntry(bool* should, va_list args) {
     *out = Actor_Spawn(actorCtx, play, entry->id, pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, params);
 }
 
+// The Light arena (GanondorfLightArena.cpp) borrows the blank area: none of the custom area's own layout, its look
+void ArenaLayout() {
+    sLayout = Layout();
+    AreaSpec& A = sLayout.area;
+    A.has = true;
+    for (int i = 0; i < 3; i++) {
+        A.amb[i] = (u8)GdfTuneAt("arena.ambient", i, (i == 2) ? 190.0f : 170.0f);
+        A.light[i] = (u8)GdfTuneAt("arena.light", i, (i == 2) ? 255.0f : 245.0f);
+        A.fog[i] = (u8)GdfTuneAt("arena.fog", i, (i == 2) ? 255.0f : 225.0f);
+    }
+    A.fogNear = (s16)GdfTune("arena.fog_near", 996.0f);
+    A.fogFar = (s16)GdfTune("arena.fog_far", 12800.0f);
+    A.music = (u16)GdfTune("arena.music", (f32)NA_BGM_GANONDORF_BOSS);
+    A.spawn = { GdfTuneAt("arena.player_start", 0, 0.0f), GdfTuneAt("arena.player_start", 1, 60.0f),
+                GdfTuneAt("arena.player_start", 2, 2500.0f) };
+    A.spawnYaw = (s16)0x8000;
+}
+
 // An area has loaded (before its actors spawn): its layout read, nothing of it standing yet
 void AreaStart() {
     PlayState* play = gPlayState;
     sScene = -1;
     EnsureLayout(play);
+    if (InPocket(play) && GdfArena_Active()) {
+        ArenaLayout();
+    }
     sAddedLive.clear();
     sSceneWideDone = false;
     sSpawnedRoom = -1;
@@ -2866,6 +2889,11 @@ void GdfMapEdit_AreaLoading(PlayState* play, CollisionHeader* header) {
     }
     sScene = -1;
     EnsureLayout(play);
+    if (InPocket(play) && GdfArena_Active()) {
+        ArenaLayout();
+        GdfArena_MakeCollision(header);
+        return;
+    }
     if (InPocket(play)) {
         GdfBuild_MakePocketGround(header, sLayout.area.ground);
         sPocketW = sLayout.area.ground.w;

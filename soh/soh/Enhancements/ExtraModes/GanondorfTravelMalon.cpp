@@ -18,6 +18,7 @@ extern "C" {
 #include "variables.h"
 #include "objects/object_ma2/object_ma2.h"
 #include "GanondorfTuning.h"
+#include "GanondorfLightArena.h"
 extern PlayState* gPlayState;
 }
 
@@ -31,6 +32,7 @@ namespace {
 
 #define TEXT_MALON_MENU 0x7A40   // where to (the first page)
 #define TEXT_MALON_SCENES 0x7A41 // which scene
+#define TEXT_MALON_FIGHTS 0x7A42 // which fight
 
 struct TravelMalon {
     Actor actor;
@@ -93,10 +95,24 @@ void Malon_Choose(TravelMalon* self, PlayState* play) {
             Message_ContinueTextbox(play, TEXT_MALON_SCENES);
             return;
         }
+        if (choice != 1) {
+            Message_CloseTextbox(play);
+            self->talking = false;
+        }
+        if (choice == 1) {
+            sPage = TEXT_MALON_FIGHTS;
+            self->talking = true;
+            Message_ContinueTextbox(play, TEXT_MALON_FIGHTS);
+        }
+        return;
+    }
+    if (sPage == TEXT_MALON_FIGHTS) {
         Message_CloseTextbox(play);
         self->talking = false;
-        if (choice == 1) {
+        if (choice == 0) {
             GoTo(play, ENTR_GANONDORF_BOSS_0, 0xFFEF); // the Hero at the tower top
+        } else if (choice == 1) {
+            GdfArena_Enter(play, true); // the Hero in the Light arena
         }
         return;
     }
@@ -190,12 +206,16 @@ void ShowText(const char* text) {
 }
 
 void OnOpenText(uint16_t* textId, bool* loadFromMessageTable) {
-    if ((*textId != TEXT_MALON_MENU) && (*textId != TEXT_MALON_SCENES)) {
+    if ((*textId != TEXT_MALON_MENU) && (*textId != TEXT_MALON_SCENES) && (*textId != TEXT_MALON_FIGHTS)) {
         return;
     }
     if (*textId == TEXT_MALON_MENU) {
         ShowText((std::string("Where to, Mister?&") + CustomMessage::THREE_WAY_CHOICE() +
-                  "%gThe cutscenes&The Hero at the tower top&Nowhere, thanks%w")
+                  "%gThe cutscenes&The Hero&Nowhere, thanks%w")
+                     .c_str());
+    } else if (*textId == TEXT_MALON_FIGHTS) {
+        ShowText((std::string("Where will you face him?&") + CustomMessage::THREE_WAY_CHOICE() +
+                  "%gAt the tower top&In the Light arena&Nowhere, thanks%w")
                      .c_str());
     } else {
         ShowText((std::string("Which one?&") + CustomMessage::THREE_WAY_CHOICE() +

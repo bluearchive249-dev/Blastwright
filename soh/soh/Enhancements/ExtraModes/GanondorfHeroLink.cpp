@@ -975,6 +975,7 @@ void ResetState() {
 }
 
 s16 sPendingScene = -1; // the Hero is due here
+bool sArenaHero = false;  // (and there it's the Light arena: no intro, the fight on at once)
 
 void OnSpawnEntry(bool* should, va_list args) {
     ActorContext* actorCtx = va_arg(args, ActorContext*);
@@ -1180,11 +1181,26 @@ void SpawnPendingHero() {
     if ((play == nullptr) || (sPendingScene < 0)) {
         return;
     }
+    if ((play->transitionTrigger != TRANS_TRIGGER_OFF) || (play->transitionMode != TRANS_MODE_OFF)) {
+        return; // (on the way there)
+    }
     if (play->sceneNum != sPendingScene) {
         sPendingScene = -1; // (gone before he came)
+        sArenaHero = false;
         return;
     }
     sPendingScene = -1;
+    if (sArenaHero) {
+        // The Light arena: he stands across from Ganondorf, and the fight is on
+        sArenaHero = false;
+        Actor* hero = Actor_Spawn(&play->actorCtx, play, ACTOR_EN_TORCH2, GdfTuneAt("arena.hero_start", 0, 0.0f),
+                                  GdfTuneAt("arena.hero_start", 1, 60.0f), GdfTuneAt("arena.hero_start", 2, -2500.0f),
+                                  0, 0, 0, GDF_HERO_PARAMS);
+        if (hero != nullptr) {
+            sIntro.finished = true;
+        }
+        return;
+    }
     bool intro = Tune("hero.intro", 1.0f, 0, 1) != 0;
     Actor* hero = Actor_Spawn(&play->actorCtx, play, ACTOR_EN_TORCH2, 0.0f, 0.0f,
                               intro ? GdfTune("hero.intro_from_z", 430.0f) : GdfTune("hero.start_z", -150.0f), 0,
@@ -1224,6 +1240,14 @@ void RegisterHeroLink() {
 RegisterShipInitFunc initFunc(RegisterHeroLink, {});
 
 } // namespace
+
+// The Light arena (GanondorfLightArena.cpp): the Hero is to be waiting there
+void GdfHero_ArenaArrival(s32 withHero) {
+    if (withHero) {
+        sPendingScene = SCENE_SASATEST;
+        sArenaHero = true;
+    }
+}
 
 extern "C" s32 GdfHero_Is(Actor* actor) {
     return (actor != nullptr) && (actor->id == ACTOR_EN_TORCH2) && (actor->params == GDF_HERO_PARAMS);
