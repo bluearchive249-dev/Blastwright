@@ -24,6 +24,7 @@
 extern "C" {
 #include "z64.h"
 #include "functions.h"
+#include "GanondorfTuning.h"
 extern PlayState* gPlayState;
 }
 
@@ -251,7 +252,123 @@ void BeginStrutLoad() {
     }).detach();
 }
 
+// A boss fight's own music (GanondorfBossMusic_Keep): <name>_intro then <name>_loop, from ganondorf_songs/hero (a
+// folder of its own, so the dance never takes them for its song)
+std::string FindHeroSong(const std::string& stem) {
+    for (const std::string& dir : { Ship::Context::GetPathRelativeToAppDirectory("ganondorf_songs/hero"),
+                                    Ship::Context::GetPathRelativeToAppDirectory("mods/ganondorf_songs/hero") }) {
+        for (const char* ext : { ".ogg", ".wav" }) {
+            std::string path = dir + "/" + stem + ext;
+            std::error_code ec;
+            if (std::filesystem::exists(path, ec)) {
+                return path;
+            }
+        }
+    }
+    return "";
+}
+
+std::vector<int16_t> sBossIntro, sBossLoop;
+std::atomic<int> sBossState{ 0 }; // 0 not loaded, 1 loading, 2 ready, 3 none
+std::string sBossName;
+std::atomic<bool> sBossOn{ false };
+std::atomic<bool> sBossInIntro{ true };
+std::atomic<uint32_t> sBossPos{ 0 };
+std::atomic<float> sBossFade{ 0.0f };
+std::atomic<float> sBossVol{ 1.0f };
+int sBossSince = 0;
+int sBossMuteT = 0;
+
+void BeginBossLoad(const std::string& name) {
+    if (name != sBossName) {
+        if (sBossState == 1) {
+            return; // (one load at a time)
+        }
+        sBossName = name;
+        sBossState = 0;
+    }
+    int expect = 0;
+    if (!sBossState.compare_exchange_strong(expect, 1)) {
+        return;
+    }
+    std::string intro = FindHeroSong(name + "_intro");
+    std::string loop = FindHeroSong(name + "_loop");
+    if (loop.empty()) {
+        sBossState = 3;
+        return; // (no loop: the game's own music)
+    }
+    std::thread([intro, loop]() {
+        std::vector<int16_t> a, b;
+        bool ok = LoadSong(loop, b) && (intro.empty() || LoadSong(intro, a));
+        if (ok) {
+            sBossIntro.swap(a);
+            sBossLoop.swap(b);
+        }
+        sBossState = ok ? 2 : 3;
+        if (!ok) {
+            Notify("Boss music", "Couldn't read " + std::filesystem::path(loop).filename().string());
+        }
+    }).detach();
+}
+
 } // namespace
+
+extern "C" int32_t GanondorfBossMusic_Keep(const char* name) {
+    BeginBossLoad(name);
+    if (sBossState != 2) {
+        return false;
+    }
+    sBossSince = 0;
+    sBossVol = CVarGetInteger(CVAR_SETTING("Volume.MainMusic"), 100) / 100.0f * GdfTune("hero.music_volume", 1.0f);
+    if (!sBossOn) {
+        sBossOn = true;
+        sBossInIntro = !sBossIntro.empty();
+        sBossPos = 0;
+        sBossMuteT = 0;
+    }
+    // The game's music silenced under it (again now and then: a new sequence starting brings its volume back)
+    if (--sBossMuteT <= 0) {
+        sBossMuteT = 20;
+        Audio_SetVolScale(SEQ_PLAYER_BGM_MAIN, 1, 0, 10);
+    }
+    return true;
+}
+
+static void MixBoss(int16_t* samples, uint32_t frames) {
+    float fade = sBossFade;
+    bool on = sBossOn;
+
+    if ((sBossState != 2) || (!on && (fade <= 0.0f))) {
+        return;
+    }
+    bool intro = sBossInIntro;
+    uint32_t pos = sBossPos;
+    float vol = AudioSettings_GetMasterVolume() * sBossVol;
+    float target = on ? 1.0f : 0.0f;
+    float fadeStep = 1.0f / ((on ? 0.05f : 1.5f) * GDF_DANCE_RATE); // (in at once; out over a second and a half)
+
+    for (uint32_t i = 0; i < frames; i++) {
+        const std::vector<int16_t>& s = intro ? sBossIntro : sBossLoop;
+        if (pos >= s.size() / 2) {
+            pos = 0;
+            intro = false; // the intro once, then the loop for good
+            continue;
+        }
+        if (fade < target) {
+            fade = std::min(target, fade + fadeStep);
+        } else if (fade > target) {
+            fade = std::max(target, fade - fadeStep);
+        }
+        for (int k = 0; k < 2; k++) {
+            int32_t v = samples[i * 2 + k] + (int32_t)(s[pos * 2 + k] * vol * fade);
+            samples[i * 2 + k] = (int16_t)std::clamp(v, -32768, 32767);
+        }
+        pos++;
+    }
+    sBossFade = fade;
+    sBossPos = pos;
+    sBossInIntro = intro;
+}
 
 // He is strutting this frame (called each frame while he struts; when the calls stop, the song fades out)
 extern "C" void GanondorfStrut_Strutting(void) {
@@ -340,6 +457,7 @@ static void MixStrut(int16_t* samples, uint32_t frames) {
 
 extern "C" void GanondorfDance_Mix(int16_t* samples, uint32_t frames) {
     MixStrut(samples, frames);
+    MixBoss(samples, frames);
     if (sState != 2) {
         return;
     }
@@ -375,6 +493,11 @@ extern "C" void GanondorfDance_Mix(int16_t* samples, uint32_t frames) {
 // He stopped dancing without saying so (a new scene, the mode turned off): the song stops and the area music comes
 // back. On the pause screen the song only waits.
 static void OnFrame() {
+    // A boss fight's music: once its fight stops asking for it, it fades out and the game's music comes back
+    if (sBossOn && (++sBossSince > 3)) {
+        sBossOn = false;
+        Audio_SetVolScale(SEQ_PLAYER_BGM_MAIN, 1, 0x7F, 30);
+    }
     // The strut: stopped a moment after he stops strutting (a quarter second's grace: steps between stick pushes)
     if (sStrutOn && (++sStrutSince > 5)) {
         sStrutOn = false;

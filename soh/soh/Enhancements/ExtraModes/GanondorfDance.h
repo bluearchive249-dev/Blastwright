@@ -19,6 +19,11 @@ float GanondorfDance_Time(void);
 // He struts this frame (the "Strut Walk" at walking pace): strut.wav (or .ogg) plays on from where it last stopped, and fades out
 // once the calls stop
 void GanondorfStrut_Strutting(void);
+// A boss fight's own music (the player's files in ganondorf_songs/hero: <name>_intro and <name>_loop, .ogg or .wav):
+// keep calling it each frame while the fight is on (the intro once, then the loop over and over, the game's music
+// silenced under it); once the calls stop it fades out and the game's music comes back. False while there's none
+// (no such files: the game's own music stays)
+int32_t GanondorfBossMusic_Keep(const char* name);
 // The audio thread: the song added into the game's mix (32 kHz stereo)
 void GanondorfDance_Mix(int16_t* samples, uint32_t frames);
 

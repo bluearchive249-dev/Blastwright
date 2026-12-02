@@ -30,6 +30,7 @@ extern "C" {
 #include "GanondorfTuning.h"
 #include "PlayAsGanondorf.h"
 #include "GanondorfLightArena.h"
+#include "GanondorfDance.h"
 #include "GanondorfHeroLink.h"
 #include "GanondorfHeroTitle.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
@@ -1354,6 +1355,11 @@ extern "C" u16 GdfHero_Music(void) {
 
 extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 attacking) {
     sH.seenFrame = play->gameplayFrames;
+    // Phase 2's own music, the player's (ganondorf_songs/hero/phase2_intro and phase2_loop), while the fight is on in
+    // the Light arena; without the files, the game's own
+    if (GdfArena_Active() && sFightStarted && (sH.fallenT == 0)) {
+        GanondorfBossMusic_Keep("phase2");
+    }
     if (sOrganFading && (gGdfHeroOrganAlpha > 0)) {
         gGdfHeroOrganAlpha = (u8)MAX((s32)gGdfHeroOrganAlpha - (s32)Tune("hero.organ_fade", 5.0f, 1, 255), 0);
     }
