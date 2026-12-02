@@ -745,8 +745,9 @@ bool IntroFrame(PlayState* play, Player* hero, Input* input) {
         Vec3f eye, at;
 
         if (phase < 3) {
-            // From his organ's close-up spot (the keys, a little to his right), turned on the Hero
-            eye = TuneVec("hero.intro_eye", 95.0f, 240.0f, -400.0f);
+            // From beside his head, between him and the keys (the keys start at z -373: further in is inside the organ),
+            // turned on the Hero over his shoulder
+            eye = TuneVec("hero.intro_eye", -60.0f, 215.0f, -355.0f);
             at = hero->actor.world.pos;
             at.y += 45.0f;
         } else {
