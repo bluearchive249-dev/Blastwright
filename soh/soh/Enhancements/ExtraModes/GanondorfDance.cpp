@@ -322,9 +322,12 @@ extern "C" int32_t GanondorfBossMusic_Keep(const char* name) {
     sBossVol = CVarGetInteger(CVAR_SETTING("Volume.MainMusic"), 100) / 100.0f * GdfTune("hero.music_volume", 1.0f);
     if (!sBossOn) {
         sBossOn = true;
-        sBossInIntro = !sBossIntro.empty();
-        sBossPos = 0;
         sBossMuteT = 0;
+        if (sBossFade <= 0.0f) {
+            // (from the top only when it had stopped: a moment's gap picks up where it was)
+            sBossInIntro = !sBossIntro.empty();
+            sBossPos = 0;
+        }
     }
     // The game's music silenced under it (again now and then: a new sequence starting brings its volume back)
     if (--sBossMuteT <= 0) {
@@ -494,6 +497,10 @@ extern "C" void GanondorfDance_Mix(int16_t* samples, uint32_t frames) {
 // back. On the pause screen the song only waits.
 static void OnFrame() {
     // A boss fight's music: once its fight stops asking for it, it fades out and the game's music comes back
+    // (the pause screen doesn't stop it: it plays on under the menu, as the game's own music does)
+    if (sBossOn && (gPlayState != NULL) && (gPlayState->pauseCtx.state != 0)) {
+        sBossSince = 0;
+    }
     if (sBossOn && (++sBossSince > 3)) {
         sBossOn = false;
         Audio_SetVolScale(SEQ_PLAYER_BGM_MAIN, 1, 0x7F, 30);

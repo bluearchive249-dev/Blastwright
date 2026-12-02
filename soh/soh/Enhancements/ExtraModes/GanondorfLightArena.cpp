@@ -68,11 +68,9 @@ extern "C" void GdfArena_MakeCollision(CollisionHeader* header) {
     sPolys.assign(src->polyList, src->polyList + src->numPolygons);
     for (CollisionPoly& p : sPolys) {
         const Vec3s& a = sVtx[p.flags_vIA & 0x1FFF];
-        const Vec3s& b = sVtx[p.flags_vIB & 0x1FFF];
-        const Vec3s& c = sVtx[p.vIC];
-        f32 ux = (f32)(b.x - a.x), uy = (f32)(b.y - a.y), uz = (f32)(b.z - a.z);
-        f32 vx = (f32)(c.x - a.x), vy = (f32)(c.y - a.y), vz = (f32)(c.z - a.z);
-        f32 nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        // (its facing, spread with it: the original's, its x and z divided by the spread, so floors stay floors
+        // facing up and walls keep facing out)
+        f32 nx = (f32)p.normal.x / k, ny = (f32)p.normal.y, nz = (f32)p.normal.z / k;
         f32 l = sqrtf(SQ(nx) + SQ(ny) + SQ(nz));
 
         if (l < 0.0001f) {
@@ -106,20 +104,79 @@ static void Arena_Draw(Actor* thisx, PlayState* play) {
     f32 r = GdfTune("arena.pillar_radius", 7300.0f);
     f32 ps = GdfTune("arena.pillar_scale", 3.0f);
 
+    u32 frames = play->gameplayFrames;
+
     OPEN_DISPS(play->state.gfxCtx);
-    Gfx_SetupDL_25Opa(play->state.gfxCtx);
-    // The Chamber's sky, round it all
+    // The Chamber of Sages' own animation and colours (its scene sets them, z_scene_table.c func_8009A798): its glowing
+    // water rolling, its sky drifting
+    gSPSegment(POLY_XLU_DISP++, 0x08, (uintptr_t)Gfx_TexScrollEx(play->state.gfxCtx, 0, (frames * 2) % 256, 64, 64, 0, 2));
+    gSPSegment(POLY_OPA_DISP++, 0x08, (uintptr_t)Gfx_TexScrollEx(play->state.gfxCtx, 0, (frames * 2) % 256, 64, 64, 0, 2));
+    gSPSegment(POLY_OPA_DISP++, 0x0A,
+               (uintptr_t)Gfx_TwoTexScrollEx(play->state.gfxCtx, 0, 127 - frames % 128, frames % 128, 32, 32, 1,
+                                             frames % 128, frames % 128, 32, 32, -1, 1, 1, 1));
+    gSPSegment(POLY_XLU_DISP++, 0x0A,
+               (uintptr_t)Gfx_TwoTexScrollEx(play->state.gfxCtx, 0, 127 - frames % 128, frames % 128, 32, 32, 1,
+                                             frames % 128, frames % 128, 32, 32, -1, 1, 1, 1));
+    gSPSegment(POLY_XLU_DISP++, 0x09,
+               (uintptr_t)Gfx_TwoTexScrollEx(play->state.gfxCtx, 0, 127 - frames % 128, frames % 256, 32, 64, 1, 0, 0,
+                                             32, 128, -1, 1, 0, 0));
+    gSPSegment(POLY_OPA_DISP++, 0x09,
+               (uintptr_t)Gfx_TwoTexScrollEx(play->state.gfxCtx, 0, 127 - frames % 128, frames % 256, 32, 64, 1, 0, 0,
+                                             32, 128, -1, 1, 0, 0));
+    gDPPipeSync(POLY_OPA_DISP++);
+    gDPSetEnvColor(POLY_OPA_DISP++, 128, 128, 128, 128);
+    gDPPipeSync(POLY_XLU_DISP++);
+    gDPSetEnvColor(POLY_XLU_DISP++, 128, 128, 128, 128);
+    // The Chamber's sky, round it all (drawn see-through, as the Chamber draws it)
+    Gfx_SetupDL_25Xlu(play->state.gfxCtx);
+    gDPSetEnvColor(POLY_XLU_DISP++, 128, 128, 128, 128);
     Matrix_Translate(0.0f, GdfTune("arena.sky_y", 0.0f), 0.0f, MTXMODE_NEW);
     Matrix_Scale(sky, sky, sky, MTXMODE_APPLY);
-    gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
-    gSPDisplayList(POLY_OPA_DISP++, (Gfx*)ARENA_SKY_DL);
+    gSPMatrix(POLY_XLU_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+    gSPDisplayList(POLY_XLU_DISP++, (Gfx*)ARENA_SKY_DL);
     // The platform, spread out (not taller)
     Gfx_SetupDL_25Opa(play->state.gfxCtx);
+    gDPSetEnvColor(POLY_OPA_DISP++, 128, 128, 128, 128);
     Matrix_Translate(0.0f, 0.0f, 0.0f, MTXMODE_NEW);
     Matrix_Scale(k, 1.0f, k, MTXMODE_APPLY);
     gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
     gSPDisplayList(POLY_OPA_DISP++, (Gfx*)ARENA_PLATFORM_DL);
-    // The Temple of Time's pillars, in a ring round the rim
+    // The Temple of Time's pillars, in a ring round the rim, in the Temple's own light (its scene's colours,
+    // func_80099BD8, by day)
+    {
+        Gfx* d = (Gfx*)Graph_Alloc(play->state.gfxCtx, 18 * sizeof(Gfx));
+
+        gSPSegment(POLY_OPA_DISP++, 0x08, (uintptr_t)d);
+        gSPSegment(POLY_XLU_DISP++, 0x08, (uintptr_t)d);
+        gDPSetPrimColor(d++, 0, 0, 255, 255, 255, 255);
+        gSPEndDisplayList(d++);
+        gSPSegment(POLY_OPA_DISP++, 0x09, (uintptr_t)d);
+        gSPSegment(POLY_XLU_DISP++, 0x09, (uintptr_t)d);
+        gDPSetPrimColor(d++, 0, 0, 76, 76, 76, 255);
+        gSPEndDisplayList(d++);
+        gSPSegment(POLY_OPA_DISP++, 0x0A, (uintptr_t)d);
+        gSPSegment(POLY_XLU_DISP++, 0x0A, (uintptr_t)d);
+        gDPPipeSync(d++);
+        gDPSetEnvColor(d++, 0, 0, 0, 0);
+        gSPEndDisplayList(d++);
+        gSPSegment(POLY_OPA_DISP++, 0x0B, (uintptr_t)d);
+        gSPSegment(POLY_XLU_DISP++, 0x0B, (uintptr_t)d);
+        gDPSetPrimColor(d++, 0, 0, 89, 89, 89, 255);
+        gDPPipeSync(d++);
+        gDPSetEnvColor(d++, 0, 0, 0, 0);
+        gSPEndDisplayList(d++);
+        gSPSegment(POLY_OPA_DISP++, 0x0C, (uintptr_t)d);
+        gSPSegment(POLY_XLU_DISP++, 0x0C, (uintptr_t)d);
+        gDPSetPrimColor(d++, 0, 0, 255, 255, 255, 255);
+        gDPPipeSync(d++);
+        gDPSetEnvColor(d++, 0, 0, 0, 0);
+        gSPEndDisplayList(d++);
+        gSPSegment(POLY_OPA_DISP++, 0x0D, (uintptr_t)d);
+        gSPSegment(POLY_XLU_DISP++, 0x0D, (uintptr_t)d);
+        gDPPipeSync(d++);
+        gDPSetEnvColor(d++, 0, 0, 0, 0);
+        gSPEndDisplayList(d++);
+    }
     for (s32 i = 0; i < n; i++) {
         f32 a = (f32)((2.0f * M_PI * i) / MAX(n, 1));
 
