@@ -15025,8 +15025,9 @@ static void BossGanon_Player_SetBlade(BossGanon* this, Vec3f* base, Vec3f* tip) 
 // The trident stance's hold is on: drawn, in his hand, at rest (standing, walking, running; not mid-attack or guarding)
 static s32 BossGanon_Player_TridentHeld(BossGanon* this) {
     return BossGanon_Player_HasTrident() && (sPlayerSwordState == GDF_SWORD_DRAWN) &&
-           (sGdfTridentState == GDF_TRIDENT_IN_HAND) && (this->actionFunc == BossGanon_Player_SwordIdle) &&
-           (this->playerGuardWeight < 0.5f);
+           (sGdfTridentState == GDF_TRIDENT_IN_HAND) &&
+           (((this->actionFunc == BossGanon_Player_SwordIdle) && (this->playerGuardWeight < 0.5f)) ||
+            (this->actionFunc == BossGanon_Player_Laugh)); // (his taunt too)
 }
 
 // The trident's way in the world while he holds it so (the user's numbers: yaw -1165, i.e. -85, pitch 30, roll 90)
@@ -15187,8 +15188,7 @@ static void BossGanon_Player_DrawSword(BossGanon* this, PlayState* play) {
                     Matrix_Translate(0.0f, 0.0f, -(headZ + GDF_TRIDENT_TAIL_Z) * 0.5f, MTXMODE_APPLY);
                 }
                 this->playerBladeValid = false;
-            } else if ((sPlayerSwordState == GDF_SWORD_SHEATHED) ||
-                       ((this->actionFunc == BossGanon_Player_SwordIdle) && (this->playerGuardWeight < 0.5f))) {
+            } else if ((sPlayerSwordState == GDF_SWORD_SHEATHED) || BossGanon_Player_TridentHeld(this)) {
                 // At rest: put away, carried level and pointing ahead in his left fist (set by his body); drawn, the
                 // stance's hold in his right fist
                 static Vec3f sGrip = { GDF_GRIP_X, GDF_GRIP_Y, GDF_GRIP_Z };
