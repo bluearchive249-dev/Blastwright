@@ -126,7 +126,7 @@ bool DaisesShown() {
     return GdfTune("arena.daises", 0.0f) != 0.0f;
 }
 
-// In the platform's model, everything but the middle (its floor at -4 and its Triforce at 6) is the daises: flat discs,
+// In the platform's model, everything but the middle (within 280 of the room's middle) is the daises: flat discs,
 // each its own triangles. Hidden by folding each disc's points onto one spot (nothing to draw), only while in the
 // arena: put back as they were on leaving, so the real Chamber of Sages has them.
 struct Folded {
@@ -157,8 +157,8 @@ void FoldDaises(bool fold) {
         return;
     }
     for (size_t i = 0; i < count; i++) {
-        s16 y = vtx[i].v.ob[1];
-        if ((y >= -10) && (y <= 10)) {
+        // (the middle reaches 280 from the room's middle; the nearest dais starts at about 730)
+        if (SQ((f32)vtx[i].v.ob[0]) + SQ((f32)vtx[i].v.ob[2]) <= SQ(GdfTune("arena.middle_radius", 400.0f))) {
             continue; // the middle
         }
         sFolded.push_back({ i, { vtx[i].v.ob[0], vtx[i].v.ob[1], vtx[i].v.ob[2] } });
