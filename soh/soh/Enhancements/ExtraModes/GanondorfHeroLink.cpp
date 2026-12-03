@@ -2032,9 +2032,12 @@ extern "C" s32 GdfHero_CapeKept(EnGanonMant* cape, PlayState* play) {
 extern "C" s32 GdfHero_CapePrepare(EnGanonMant* cape, PlayState* play) {
     Player* hero = (Player*)cape->actor.parent;
     u8 recorded = sHeroLimbs;
-    f32 jointLength = GdfTune("hero.cape_length", 5.2f);
-    f32 width = GdfTune("hero.cape_width", 1.3f);
-    f32 backOffset = GdfTune("hero.cape_back", 2.0f);
+    // The Fire Mantle's own length, breadth and flare (fire.cape_*), brought down to his size (as Link's own cape is to
+    // Ganondorf's: 3.5 to 9.5)
+    f32 size = GdfTune("hero.cape_size", 3.5f / 9.5f);
+    f32 jointLength = GdfTune("fire.cape_length", 19.0f) * size;
+    f32 width = GdfTune("hero.cape_width", 1.15f);
+    f32 backOffset = GdfTune("hero.cape_back", 1.5f);
     f32 s = jointLength / 9.5f;
 
     sHeroLimbs &= ~3;
@@ -2076,6 +2079,8 @@ extern "C" s32 GdfHero_CapePrepare(EnGanonMant* cape, PlayState* play) {
     cape->rightShoulderPos = right;
     cape->leftShoulderPos = left;
     cape->jointLength = jointLength;
+    cape->widthScale = GdfTune("fire.cape_width", 1.5f);
+    cape->hemFlare = 1.6f * GdfTune("fire.cape_hem_flare", 2.5f) * size;
     cape->gravity = GdfTune("hero.cape_gravity", -2.2f) * s;
     cape->backPush = -3.0f * s;
     cape->backSwayMagnitude = 0.35f * s;

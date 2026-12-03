@@ -14,6 +14,7 @@
 #include "soh/Enhancements/Graphics/LinkGanonCape.h"
 #include "assets/objects/object_tw/object_tw.h" // SoH: Koume's burning hair, for the Goron Tunic's cape
 #include "assets/objects/gameplay_keep/gameplay_keep.h" // SoH: ...and the burning enemies' fire
+#include "assets/overlays/ovl_Arrow_Light/ovl_Arrow_Light.h" // SoH: ...and the Light Arrow's light, for the cape of Light
 #include "soh/Enhancements/ExtraModes/GanondorfTuning.h"
 #include "textures/icon_item_static/icon_item_static.h" // SoH: the tunics' icons as his capes
 #include "textures/item_name_static/item_name_static.h"
@@ -1135,9 +1136,15 @@ static void EnGanonMant_DrawFire(PlayState* play, Mtx* mtx, void* vtx, s32 ice) 
     gDPPipeSync(POLY_XLU_DISP++);
     gSPClearGeometryMode(POLY_XLU_DISP++, G_CULL_BOTH | G_LIGHTING);
     gSPTexture(POLY_XLU_DISP++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
-    // (her flame texture stretched over the whole cape once: half across it, a quarter down it)
-    gDPLoadTextureBlock(POLY_XLU_DISP++, gTwinrovaEffectTex, G_IM_FMT_I, G_IM_SIZ_8b, 32, 32, 0,
-                        G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, 5, 5, 1, 2);
+    // (her flame texture stretched over the whole cape once: half across it, a quarter down it; the cape of Light: the
+    // Light Arrow's own light, as it is where it strikes, 32 by 64)
+    if (style == 2) {
+        gDPLoadTextureBlock(POLY_XLU_DISP++, s1Tex, G_IM_FMT_I, G_IM_SIZ_8b, 32, 64, 0, G_TX_NOMIRROR | G_TX_WRAP,
+                            G_TX_NOMIRROR | G_TX_WRAP, 5, 6, 1, 1);
+    } else {
+        gDPLoadTextureBlock(POLY_XLU_DISP++, gTwinrovaEffectTex, G_IM_FMT_I, G_IM_SIZ_8b, 32, 32, 0,
+                            G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, 5, 5, 1, 2);
+    }
     gDPLoadMultiBlock_4b(POLY_XLU_DISP++, sFlameMaskTex, 0x100, 1, G_IM_FMT_I, FLAME_TEX_S, FLAME_TEX_T, 0,
                          G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, 6, 6, 0, 1);
     gDPSetRenderMode(POLY_XLU_DISP++, G_RM_FOG_SHADE_A, G_RM_AA_ZB_XLU_SURF2);
@@ -1162,6 +1169,11 @@ static void EnGanonMant_DrawFire(PlayState* play, Mtx* mtx, void* vtx, s32 ice) 
                               0, 0, 0, COMBINED, 0, 0, 0, COMBINED);
             gDPSetPrimColor(POLY_XLU_DISP++, 0, 0, sLayers[i][0], sLayers[i][1], sLayers[i][2], 255);
         } else {
+            if (style == 2) {
+                // (the Light Arrow's second light over the first)
+                gDPLoadTextureBlock(POLY_XLU_DISP++, s2Tex, G_IM_FMT_I, G_IM_SIZ_8b, 32, 64, 0,
+                                    G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, 5, 6, 1, 1);
+            }
             // the flicker: only where her texture is bright
             gDPSetCombineLERP(POLY_XLU_DISP++, ENVIRONMENT, PRIMITIVE, TEXEL0, PRIMITIVE, TEXEL0, 0, TEXEL1, 0, 0,
                               0, 0, COMBINED, 0, 0, 0, COMBINED);
@@ -1361,6 +1373,9 @@ static s32 EnGanonMant_BuildRobeTex(void) {
 static f32 sCollarScale = 1.0f; // (the mantle item models' collar: smaller, at their size)
 
 static void EnGanonMant_DrawCollar(PlayState* play, EnGanonMant* this, Mtx* mtx, s32 ice) {
+    s32 style = ice; // (2: the collar of Light: as the cape of Light, and no plumes)
+
+    ice = (style == 1);
     Vtx* v = Graph_Alloc(play->state.gfxCtx, sizeof(Vtx) * 3 * GANON_MANT_NUM_STRANDS);
     Gfx* dl = Graph_Alloc(play->state.gfxCtx, sizeof(Gfx) * 32);
     Gfx* g = dl;
@@ -1433,11 +1448,11 @@ static void EnGanonMant_DrawCollar(PlayState* play, EnGanonMant* this, Mtx* mtx,
     gSPEndDisplayList(g++);
 
     sFireGeomOverride = dl;
-    EnGanonMant_DrawFire(play, mtx, NULL, ice);
+    EnGanonMant_DrawFire(play, mtx, NULL, style);
     sFireGeomOverride = NULL;
 
     // Frost plumes standing up along it, from its top edge
-    if (CVarGetInteger(CVAR_ENHANCEMENT("PlayAsGanondorf.FlameCapeMane"), 1) &&
+    if ((style != 2) && CVarGetInteger(CVAR_ENHANCEMENT("PlayAsGanondorf.FlameCapeMane"), 1) &&
         (GdfTune("collar.plumes", 1.0f) != 0.0f)) {
         OPEN_DISPS(play->state.gfxCtx);
         Gfx_SetupDL_25Xlu(play->state.gfxCtx);
@@ -2069,6 +2084,14 @@ void EnGanonMant_DrawCloak(PlayState* play, EnGanonMant* this) {
                 FrameInterpolation_RecordSkinnedLimb(this, own, GANON_MANT_NUM_VTX);
             }
             EnGanonMant_DrawFire(play, mtx, own, 2);
+            // and the collar of Light (the Fire Mantle's, at his size; no plumes, no chains)
+            if (GdfTune("hero.collar", 1.0f) != 0.0f) {
+                f32 was = sCollarScale;
+
+                sCollarScale = GdfTune("hero.collar_scale", 0.42f);
+                EnGanonMant_DrawCollar(play, this, mtx, 2);
+                sCollarScale = was;
+            }
         }
         CLOSE_DISPS(play->state.gfxCtx);
         return;
