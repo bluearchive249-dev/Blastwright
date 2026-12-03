@@ -2081,7 +2081,7 @@ extern "C" s32 GdfHero_CapePrepare(EnGanonMant* cape, PlayState* play) {
     cape->jointLength = jointLength;
     cape->widthScale = GdfTune("fire.cape_width", 1.5f);
     cape->hemFlare = 1.6f * GdfTune("fire.cape_hem_flare", 2.5f) * size;
-    cape->gravity = GdfTune("hero.cape_gravity", -2.2f) * s;
+    cape->gravity = GdfTune("hero.cape_gravity", -1.2f) * s;
     cape->backPush = -3.0f * s;
     cape->backSwayMagnitude = 0.35f * s;
     cape->sideSwayMagnitude = -3.0f * s;

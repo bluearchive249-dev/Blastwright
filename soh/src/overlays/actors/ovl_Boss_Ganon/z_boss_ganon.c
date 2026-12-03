@@ -939,7 +939,7 @@ static void BossGanon_Player_UpdateCloak(BossGanon* this) {
         }
         // The Royal Cape's hem spread wider, everywhere (the Fire and Ice Mantles flare wide enough already)
         if (!cloak && !BossGanon_Player_ZoraLook() && !BossGanon_Player_GoronLook()) {
-            sCape->hemFlare *= 1.0f + GdfTune("cape.hem_extra", 1.0f);
+            sCape->hemFlare *= 1.0f + GdfTune("cape.hem_extra", 10.0f);
         }
         BossGanon_Player_UpdateWeather(sCape);
         sCape->wind = sGdfTridentWind;

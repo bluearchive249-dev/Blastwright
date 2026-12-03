@@ -1074,7 +1074,7 @@ static void EnGanonMant_DrawFire(PlayState* play, Mtx* mtx, void* vtx, s32 ice) 
     // Two layers: the body of the fire, then a brighter flicker over it. Prim color, scroll speed down the cape
     static const u8 sFireLayers[2][4] = { { 200, 30, 0, 9 }, { 255, 110, 0, 15 } };
     static const u8 sIceLayers[2][4] = { { 70, 130, 220, 2 }, { 195, 225, 235, 3 } };
-    static const u8 sLightLayers[2][4] = { { 255, 210, 90, 6 }, { 255, 255, 235, 10 } };
+    static const u8 sLightLayers[2][4] = { { 255, 210, 90, 9 }, { 255, 255, 235, 10 } };
     static const char* sKeys[3][2][2] = { { { "fire.layer1_color", "fire.layer1_speed" },
                                             { "fire.layer2_color", "fire.layer2_speed" } },
                                           { { "ice.layer1_color", "ice.layer1_speed" },
@@ -2075,7 +2075,7 @@ static void EnGanonMant_DrawHeroCape(PlayState* play, EnGanonMant* this) {
     if (GdfTune("hero.collar", 1.0f) != 0.0f) {
         f32 was = sCollarScale;
 
-        sCollarScale = GdfTune("hero.collar_scale", 0.42f);
+        sCollarScale = GdfTune("hero.collar_scale", 0.82f);
         EnGanonMant_DrawCollar(play, this, mtx, 2);
         sCollarScale = was;
     }
