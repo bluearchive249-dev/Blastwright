@@ -367,7 +367,9 @@ static void UpdateLevitation(PlayState* play, Player* player, BossGanon* dorf) {
     }
 
     if (!sLevitating) {
-        if (up && !notAllowed && BossGanon_Player_CanAct(&dorf->actor) && !GdfHero_GanondorfStunned()) {
+        // (not while he's down from the Hero's light or his flight: once he's up again, it's the player's choice)
+        if (up && !notAllowed && BossGanon_Player_CanAct(&dorf->actor) && !GdfHero_GanondorfStunned() &&
+            !BossGanon_Player_LightStunned()) {
             sLevitating = true;
             sSoftLanding = false;
             sLevitateY = player->actor.world.pos.y;

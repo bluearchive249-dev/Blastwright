@@ -51,6 +51,7 @@ void BossGanon_Player_HeroIntroSet(PlayState* play, s32 phase);
 void PlayAsGanondorf_StartLevitating(void);
 void BossGanon_Player_CsStagger(s16 frames);
 void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper);
+void BossGanon_Player_StartTumble(s16 frames);
 s32 BossGanon_Player_InDarkAura(void);
 f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
 void BossGanon_Player_BreakDarkAura(PlayState* play, s16 lockout);
@@ -1052,9 +1053,12 @@ void RunFly(PlayState* play, Player* hero, s16 t) {
                 }
                 if (struck) {
                     sH.flyHits++;
-                    if (sH.flyHits >= (s16)Tune("hero.fly_hits", 2.0f, 1, 20)) {
+                    if (sH.flyHits >= (s16)Tune("hero.fly_hits", 1.0f, 1, 20)) {
                         Vec3f at = chest;
-                        BringDown(play);
+                        // struck in mid-air by his flight: Ganondorf tumbles down out of it, stunned; no levitating
+                        // again till he's up
+                        PlayAsGanondorf_KnockOutOfAir();
+                        BossGanon_Player_StartTumble((s16)Tune("hero.tumble_frames", 60.0f, 1, 2000));
                         Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
                         LightRing(play, at, 255, 230, 120, 14, 40, 12);
                         sH.flyDown = true;

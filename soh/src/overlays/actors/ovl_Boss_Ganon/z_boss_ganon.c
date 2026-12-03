@@ -16929,6 +16929,15 @@ void BossGanon_Player_StartLightStun(s16 frames) {
     sGdfLightStunNew = true;
 }
 
+// Struck out of the air by the Legendary Hero's flight: the same, but he tumbles down fast, and gets up on his feet
+// (no rising back into the air: levitating again is the player's to choose, once he's up)
+static u8 sGdfTumble = false;
+
+void BossGanon_Player_StartTumble(s16 frames) {
+    BossGanon_Player_StartLightStun(frames);
+    sGdfTumble = true;
+}
+
 s32 BossGanon_Player_LightStunned(void) {
     return (sPlayerGanondorf != NULL) && (sPlayerGanondorf->actionFunc == BossGanon_Player_LightStun);
 }
@@ -17014,6 +17023,7 @@ void BossGanon_Player_BallShock(BossGanon* this, PlayState* play) {
 // A new area: nothing of the Hero's fight carried into it
 void BossGanon_Player_ResetHeroStates(void) {
     sGdfLightStunT = 0;
+    sGdfTumble = false;
     sGdfLightStunNew = false;
     sGdfBallShockT = 0;
     sGdfBallShockNew = false;
@@ -17093,9 +17103,9 @@ void BossGanon_Player_LightStun(BossGanon* this, PlayState* play) {
                 Animation_MorphToPlayOnce(&this->skelAnime, &gGanondorfDownedAnim, 0.0f);
             }
             break;
-        case 2: // sinking slowly to the floor
+        case 2: // sinking slowly to the floor (tumbling down, struck out of the air by his flight)
             sCape->minDist = 0.0f;
-            this->actor.velocity.y -= GdfTune("hero.light_fall", 0.3f);
+            this->actor.velocity.y -= sGdfTumble ? GdfTune("hero.tumble_fall", 1.6f) : GdfTune("hero.light_fall", 0.3f);
             this->actor.world.pos.y += this->actor.velocity.y;
             if (this->actor.world.pos.y < (floorY + 40.0f)) {
                 this->actor.world.pos.y = floorY + 40.0f;
@@ -17128,6 +17138,14 @@ void BossGanon_Player_LightStun(BossGanon* this, PlayState* play) {
         case 5: // the light shaken off as he rises
             this->actor.world.pos.y = floorY + 40.0f;
             BossGanonEff_SpawnShock(play, 1000.0f, GDF_SHOCK_DORF_YELLOW);
+            if (Animation_OnFrame(&this->skelAnime, this->fwork[GDF_FWORK_1]) && sGdfTumble) {
+                // (up on his feet, and his again)
+                sGdfTumble = false;
+                sCape->minDist = 20.0f;
+                this->unk_508 = 0.0f;
+                BossGanon_Player_SetupFloat(this, play);
+                break;
+            }
             if (Animation_OnFrame(&this->skelAnime, this->fwork[GDF_FWORK_1])) {
                 this->unk_1C2 = 6;
                 this->fwork[GDF_FWORK_1] = Animation_GetLastFrame(&gGanondorfGetUp2Anim);

@@ -253,6 +253,8 @@ void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper); // the Legend
 // The Legendary Hero's Light Aura against the Dark Aura: whether it's up; pressed smaller (returns how much is left,
 // 1 full); broken (he's out of it, and can't raise it again for "lockout" frames)
 s32 BossGanon_Player_InDarkAura(void);
+void BossGanon_Player_StartTumble(s16 frames); // struck out of the air by the Legendary Hero's flight: down, stunned
+s32 BossGanon_Player_LightStunned(void);
 f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
 void BossGanon_Player_BreakDarkAura(PlayState* play, s16 lockout);
 s32 BossGanon_Player_IsHolding(void);
