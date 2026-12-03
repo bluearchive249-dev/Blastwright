@@ -2121,13 +2121,19 @@ extern "C" void GdfHero_AfterUpdate(Player* hero, PlayState* play) {
         hero->actor.shape.yOffset = 0.0f;
     }
 
-    // He floats: borrowed from Ganondorf, a hand's breadth over the floor with a slow bob (drawn so; his feet's
-    // hitbox stays where it was)
+    // He floats: borrowed from Ganondorf, a hand's breadth over the floor with a slow bob
     {
         f32 hover = GdfTune("hero.phase2_hover", 30.0f) +
                     GdfTune("hero.phase2_bob", 6.0f) * sinf((f32)play->gameplayFrames * 0.12f);
         f32 target = (sTurn.on || !fighting || !Tune("hero.phase2_float", 1.0f, 0, 1)) ? 0.0f : hover / hero->actor.scale.y;
         Math_ApproachF(&hero->actor.shape.yOffset, target, 0.3f, 400.0f);
+    }
+    // (and he's really up there: his body's hitbox and where he's targeted rise with him; his sword's and shield's
+    // follow his model as it's drawn)
+    {
+        f32 up = hero->actor.shape.yOffset * hero->actor.scale.y;
+        hero->cylinder.dim.pos.y += (s16)up;
+        hero->actor.focus.pos.y += up;
     }
 
     // His speed: everything he covers on foot, more of it
