@@ -69,7 +69,7 @@ namespace {
 
 enum HeroAct : u8 { HA_NONE, HA_BOW, HA_BOMB, HA_DIN, HA_NAYRU, HA_DRINK, HA_RUSH, HA_BEAM, HA_HOOK,
                     // the Legendary Hero's own (phase 2)
-                    HA_ASTRA, HA_AETHER, HA_BIND };
+                    HA_ASTRA, HA_AETHER, HA_BIND, HA_FLY };
 
 #define HERO_ARROWS 8
 
@@ -129,6 +129,12 @@ struct HeroState {
     bool foeAloft = false;
     f32 artY = 0.0f;
     s16 bindT = 0, bindMax = 1;
+    // His flight (Ganondorf's own levitation, borrowed): its speed, his strikes up there, the side he's making for
+    f32 flySpeed = 0.0f;
+    s16 flyHits = 0, flySwing = 0, flyCd = 0;
+    bool flyDown = false;
+    // up close on the floor: frames to his next swing
+    s16 nextSwing = 0;
 };
 HeroState sH;
 
@@ -867,6 +873,120 @@ void RunBind(PlayState* play, Player* hero, s16 t) {
     }
 }
 
+// His flight: Ganondorf's own levitation, borrowed. Ganondorf up in the air is no refuge from the Legendary Hero: he
+// rises and flies at him (faster than he can float), round to his back where his cape doesn't guard, cuts at him
+// there, and brings him down; then down to the floor after him
+void RunFly(PlayState* play, Player* hero, s16 t) {
+    Player* player = GET_PLAYER(play);
+    Vec3f chest = GanonChest(play);
+    Vec3f* pos = &hero->actor.world.pos;
+    s16 back = (s16)(player->actor.shape.rot.y + 0x8000);
+    f32 r = GdfTune("hero.fly_reach", 65.0f);
+    Vec3f to;
+
+    if (t == 0) {
+        sH.flySpeed = 6.0f;
+        sH.flyHits = 0;
+        sH.flySwing = 0;
+        sH.flyDown = false;
+        Anim(play, hero, gPlayerAnim_link_normal_fall_wait, true, -4.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_EV_FAIRY_DASH);
+        Vec3f at = *pos;
+        LightRing(play, at, 255, 240, 170, 10, 30, 10);
+    }
+    hero->actor.gravity = 0.0f;
+    hero->actor.velocity.y = 0.0f;
+    if (!GanondorfAloft() || (t > (s16)Tune("hero.fly_max", 260.0f, 30, 2000))) {
+        sH.flyDown = true;
+    }
+    if (sH.flyDown) {
+        // down to the floor after him
+        CollisionPoly* poly;
+        s32 bgId;
+        Vec3f probe = *pos;
+        f32 floorY;
+
+        probe.y += 10.0f;
+        floorY = BgCheck_EntityRaycastFloor3(&play->colCtx, &poly, &bgId, &probe);
+        pos->y -= GdfTune("hero.fly_drop", 22.0f);
+        if ((floorY > BGCHECK_Y_MIN + 1.0f) && (pos->y <= floorY)) {
+            pos->y = floorY;
+            Anim(play, hero, gPlayerAnim_link_fighter_wait_long, true, -6.0f);
+            sH.flyCd = (s16)Tune("hero.fly_wait", 30.0f, 0, 600);
+            EndAct(play, hero);
+        } else if (floorY <= BGCHECK_Y_MIN + 1.0f) {
+            // (over nothing: back over the floor first)
+            Vec3f home = { 0.0f, pos->y, 0.0f };
+            f32 dx = home.x - pos->x, dz = home.z - pos->z, l = sqrtf(SQ(dx) + SQ(dz));
+            pos->y += GdfTune("hero.fly_drop", 22.0f);
+            if (l > 1.0f) {
+                pos->x += dx / l * 25.0f;
+                pos->z += dz / l * 25.0f;
+            }
+        }
+        return;
+    }
+    // where he's making for: beside him at his own height, round at his back
+    to.x = chest.x + Math_SinS(back) * r;
+    to.z = chest.z + Math_CosS(back) * r;
+    to.y = chest.y - 45.0f;
+    {
+        f32 dx = to.x - pos->x, dy = to.y - pos->y, dz = to.z - pos->z;
+        f32 dist = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
+        bool desperate = hero->actor.colChkInfo.health * 4 <= sH.maxHealth;
+        f32 top = GdfTune("hero.fly_speed", 26.0f) * (desperate ? 1.25f : 1.0f);
+
+        Math_StepToF(&sH.flySpeed, top, GdfTune("hero.fly_accel", 3.0f));
+        if (dist > 1.0f) {
+            f32 step = MIN(sH.flySpeed, dist);
+
+            // (round him, not through him: wide of him while he's still in front)
+            if ((dist > 90.0f) && (Math_Vec3f_DistXZ(pos, &chest) < 110.0f)) {
+                s16 a = (s16)(Math_Vec3f_Yaw(&chest, pos) + ((Math_Vec3f_Yaw(&chest, &to) - Math_Vec3f_Yaw(&chest, pos)) > 0
+                                                                  ? 0x2000
+                                                                  : -0x2000));
+                to.x = chest.x + Math_SinS(a) * 110.0f;
+                to.z = chest.z + Math_CosS(a) * 110.0f;
+                dx = to.x - pos->x;
+                dz = to.z - pos->z;
+                dist = MAX(sqrtf(SQ(dx) + SQ(dy) + SQ(dz)), 1.0f);
+            }
+            pos->x += dx / dist * step;
+            pos->y += dy / dist * step;
+            pos->z += dz / dist * step;
+        }
+        hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = Math_Vec3f_Yaw(pos, &player->actor.world.pos);
+        if ((t % 2) == 0) {
+            Vec3f at = *pos;
+            at.y += 30.0f;
+            Sparkles(play, &at, 1, 255, 240, 170); // (his trail of light)
+        }
+        // there: his blade, again and again, and down Ganondorf goes
+        if (dist < GdfTune("hero.fly_strike_from", 45.0f)) {
+            if (sH.flySwing <= 0) {
+                sH.flySwing = (s16)Tune("hero.fly_gap", 7.0f, 2, 60);
+                Anim(play, hero, (sH.flyHits % 2) ? gPlayerAnim_link_fighter_Lside_kiru : gPlayerAnim_link_fighter_Rside_kiru,
+                     false, -1.0f);
+                Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
+                if (StrikeGanondorf(play, hero, "hero.fly_damage", 3.0f)) {
+                    sH.flyHits++;
+                    if (sH.flyHits >= (s16)Tune("hero.fly_hits", 2.0f, 1, 20)) {
+                        Vec3f at = chest;
+                        BringDown(play);
+                        Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
+                        LightRing(play, at, 255, 230, 120, 14, 40, 12);
+                        sH.flyDown = true;
+                    }
+                }
+            }
+            sH.flySwing--;
+        } else if ((t % 40) == 20) {
+            Anim(play, hero, gPlayerAnim_link_normal_fall_wait, true, -4.0f);
+        }
+    }
+}
+
 void RunAct(PlayState* play, Player* hero, Input* input) {
     Player* player = GET_PLAYER(play);
     s16 t = sH.t++;
@@ -992,6 +1112,9 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
 
         case HA_ASTRA:
             RunAstra(play, hero, t);
+            break;
+        case HA_FLY:
+            RunFly(play, hero, t);
             break;
         case HA_AETHER:
             RunAether(play, hero, t);
@@ -2134,7 +2257,8 @@ extern "C" void GdfHero_AfterUpdate(Player* hero, PlayState* play) {
     {
         f32 hover = GdfTune("hero.phase2_hover", 30.0f) +
                     GdfTune("hero.phase2_bob", 6.0f) * sinf((f32)play->gameplayFrames * 0.12f);
-        f32 target = (sTurn.on || !fighting || !Tune("hero.phase2_float", 1.0f, 0, 1)) ? 0.0f : hover;
+        f32 target =
+            (sTurn.on || !fighting || (sH.act == HA_FLY) || !Tune("hero.phase2_float", 1.0f, 0, 1)) ? 0.0f : hover;
 
         Math_ApproachF(&sHover, target, 0.3f, 4.0f);
         hero->actor.shape.yOffset += sHover / hero->actor.scale.y;
@@ -2517,6 +2641,9 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     if (sH.bindT > 0) {
         sH.bindT--;
     }
+    if ((sH.flyCd > 0) && (sH.act == HA_NONE)) {
+        sH.flyCd--;
+    }
     LightArrowsReach(play);
     if (sH.nayru > 0) {
         sH.nayru--;
@@ -2576,6 +2703,13 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
             (sH.closeT >= Tune("hero.din_crowded", 75.0f, 0, 2000)) &&
             (Rand_ZeroOne() < GdfTune("hero.din_chance", 0.006f))) {
             StartAct(play, hero, HA_DIN);
+            RunAct(play, hero, input);
+            return;
+        }
+        // The Legendary Hero: Ganondorf up in the air? Up after him (Ganondorf's own levitation, borrowed)
+        if (sLightHero && GanondorfAloft() && (sH.flyCd == 0) && (sH.shockT == 0) && Tune("hero.fly", 1.0f, 0, 1) &&
+            (Rand_ZeroOne() < GdfTune("hero.fly_chance", 0.25f))) {
+            StartAct(play, hero, HA_FLY);
             RunAct(play, hero, input);
             return;
         }
@@ -2689,20 +2823,30 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
                         PadUtils_UpdateRelXY(input);
                         sH.melee = 1;
                         sH.meleeT = 0;
-                        sH.combo = (s16)(2 + (s32)Rand_ZeroFloat(2.99f));
+                        sH.nextSwing = 0;
+                        sH.combo = sLightHero ? (s16)(3 + (s32)Rand_ZeroFloat(2.99f))
+                                              : (s16)(2 + (s32)Rand_ZeroFloat(2.99f));
                     }
                     break;
                 case 1: // the combo
                     input->cur.stick_x = input->cur.stick_y = 0;
                     PadUtils_UpdateRelXY(input);
-                    if (ready && ((sH.meleeT % (s16)Tune("hero.combo_gap", 9.0f, 3, 60)) == 0)) {
+                    // (each swing as soon as he's free for it and the gap is up: not only on exact frames, which a
+                    // swing still finishing would miss, leaving him standing there)
+                    if (ready && (sH.meleeT >= sH.nextSwing)) {
                         input->cur.button |= BTN_B;
                         input->press.button |= BTN_B;
                         input->prev.button &= (u16)~BTN_B;
                         sH.combo--;
+                        sH.nextSwing = (s16)(sH.meleeT + Tune(sLightHero ? "hero.phase2_combo_gap" : "hero.combo_gap",
+                                                              sLightHero ? 6.0f : 9.0f, 2, 60));
                     }
                     sH.meleeT++;
-                    if ((sH.combo <= 0) && ready) {
+                    if (sH.meleeT > 120) {
+                        sH.melee = 2; // (something kept him from swinging: round, and in again)
+                        sH.meleeT = 10;
+                        sH.strafe = (Rand_ZeroOne() < 0.5f) ? 60 : -60;
+                    } else if ((sH.combo <= 0) && ready) {
                         sH.melee = 2;
                         sH.meleeT = (s16)(10 + Rand_ZeroFloat(14.0f));
                         sH.strafe = (Rand_ZeroOne() < 0.5f) ? 60 : -60;
