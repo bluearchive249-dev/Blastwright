@@ -23,6 +23,7 @@
 #include <ship/resource/ResourceManager.h>
 #include <fast/resource/type/Vertex.h>
 #include <fast/lus_gbi.h>
+#include <spdlog/spdlog.h>
 #include "soh/resource/type/Array.h"
 
 extern "C" {
@@ -39,6 +40,7 @@ extern PlayState* gPlayState;
 #define ARENA_COL "__OTR__scenes/shared/kenjyanoma_scene/kenjyanoma_sceneCollisionHeader_00359C"
 #define ARENA_PLATFORM_DL "__OTR__scenes/shared/kenjyanoma_scene/kenjyanoma_room_0DL_001608"
 #define ARENA_PLATFORM_VTX "scenes/shared/kenjyanoma_scene/kenjyanoma_room_0Vtx_000310"
+#define ARENA_SKY_VTX "scenes/shared/kenjyanoma_scene/kenjyanoma_room_0Vtx_00DE20"
 #define ARENA_SKY_DL "__OTR__scenes/shared/kenjyanoma_scene/kenjyanoma_room_0DL_010CD8"
 #define ARENA_PILLAR_DL "__OTR__scenes/shared/tokinoma_scene/tokinoma_room_1DL_0010E0"
 // (that pillar stands in the Temple's entrance hall, its foot at x -400, y -40, z 1761)
@@ -104,21 +106,32 @@ void AddPoly(s16 ia, s16 ib, s16 ic, u16 type) {
 }
 
 // The platform model's points (the game's own, loaded once)
-Vtx* PlatformVtx(size_t* count) {
-    static std::shared_ptr<Ship::IResource> sRes;
-    if (sRes == nullptr) {
-        sRes = Ship::Context::GetRawInstance()->GetResourceManager()->LoadResource(ARENA_PLATFORM_VTX);
+Vtx* LoadVtx(const char* path, std::shared_ptr<Ship::IResource>& res, size_t* count) {
+    if (res == nullptr) {
+        res = Ship::Context::GetRawInstance()->GetResourceManager()->LoadResource(path);
     }
     *count = 0;
-    if (auto v = std::dynamic_pointer_cast<Fast::Vertex>(sRes)) {
+    if (auto v = std::dynamic_pointer_cast<Fast::Vertex>(res)) {
         *count = v->VertexList.size();
         return (Vtx*)v->VertexList.data();
     }
-    if (auto arr = std::dynamic_pointer_cast<SOH::Array>(sRes)) {
+    if (auto arr = std::dynamic_pointer_cast<SOH::Array>(res)) {
         *count = arr->Vertices.size();
         return (Vtx*)arr->Vertices.data();
     }
     return nullptr;
+}
+
+Vtx* PlatformVtx(size_t* count) {
+    static std::shared_ptr<Ship::IResource> sRes;
+    return LoadVtx(ARENA_PLATFORM_VTX, sRes, count);
+}
+
+// The sky's model: it also holds the daises' sides (each a six-sided block down into the water) and the column of
+// light over each, all of them between 600 and 1400 from the room's middle (and nothing else there)
+Vtx* SkyVtx(size_t* count) {
+    static std::shared_ptr<Ship::IResource> sRes;
+    return LoadVtx(ARENA_SKY_VTX, sRes, count);
 }
 
 // Whether the Sages' daises are there (arena.daises: 0, the default, leaves only the middle and its Triforce)
@@ -130,25 +143,17 @@ bool DaisesShown() {
 // each its own triangles. Hidden by folding each disc's points onto one spot (nothing to draw), only while in the
 // arena: put back as they were on leaving, so the real Chamber of Sages has them.
 struct Folded {
-    size_t i;
+    Vtx* at;
     s16 ob[3];
 };
 std::vector<Folded> sFolded;
 
 void FoldDaises(bool fold) {
-    size_t count;
-    Vtx* vtx = PlatformVtx(&count);
-
-    if (vtx == nullptr) {
-        return;
-    }
     if (!fold) {
         for (Folded& f : sFolded) {
-            if (f.i < count) {
-                vtx[f.i].v.ob[0] = f.ob[0];
-                vtx[f.i].v.ob[1] = f.ob[1];
-                vtx[f.i].v.ob[2] = f.ob[2];
-            }
+            f.at->v.ob[0] = f.ob[0];
+            f.at->v.ob[1] = f.ob[1];
+            f.at->v.ob[2] = f.ob[2];
         }
         sFolded.clear();
         return;
@@ -156,16 +161,31 @@ void FoldDaises(bool fold) {
     if (!sFolded.empty()) {
         return;
     }
-    for (size_t i = 0; i < count; i++) {
-        // (the middle reaches 280 from the room's middle; the nearest dais starts at about 730)
-        if (SQ((f32)vtx[i].v.ob[0]) + SQ((f32)vtx[i].v.ob[2]) <= SQ(GdfTune("arena.middle_radius", 400.0f))) {
-            continue; // the middle
+    // (the platform's: all but the middle, which reaches 280 from the room's middle; the sky's: its band of daises)
+    f32 keep = GdfTune("arena.middle_radius", 400.0f);
+    f32 band0 = GdfTuneAt("arena.dais_band", 0, 600.0f);
+    f32 band1 = GdfTuneAt("arena.dais_band", 1, 1400.0f);
+    for (s32 which = 0; which < 2; which++) {
+        size_t count;
+        Vtx* vtx = (which == 0) ? PlatformVtx(&count) : SkyVtx(&count);
+
+        if (vtx == nullptr) {
+            continue;
         }
-        sFolded.push_back({ i, { vtx[i].v.ob[0], vtx[i].v.ob[1], vtx[i].v.ob[2] } });
-        vtx[i].v.ob[0] = 0;
-        vtx[i].v.ob[1] = -2000;
-        vtx[i].v.ob[2] = 0;
+        for (size_t i = 0; i < count; i++) {
+            f32 r2 = SQ((f32)vtx[i].v.ob[0]) + SQ((f32)vtx[i].v.ob[2]);
+            bool dais = (which == 0) ? (r2 > SQ(keep)) : ((r2 > SQ(band0)) && (r2 < SQ(band1)));
+
+            if (!dais) {
+                continue;
+            }
+            sFolded.push_back({ &vtx[i], { vtx[i].v.ob[0], vtx[i].v.ob[1], vtx[i].v.ob[2] } });
+            vtx[i].v.ob[0] = 0;
+            vtx[i].v.ob[1] = -2000;
+            vtx[i].v.ob[2] = 0;
+        }
     }
+    SPDLOG_INFO("[GdfArena] daises hidden: {} points folded", sFolded.size());
 }
 
 // The Sages' daises: in the platform's model each is a flat disc of points round a middle one, all at one height,
@@ -253,6 +273,11 @@ extern "C" void GdfArena_MakeCollision(CollisionHeader* header) {
     }
     sVtx.assign(src->vtxList, src->vtxList + src->numVertices);
     for (Vec3s& v : sVtx) {
+        // (the Chamber's invisible wall round the rim, cut down: it keeps him from walking off, but he can levitate
+        // over it, out over the water)
+        if ((v.y > 100) && (SQ((f32)v.x) + SQ((f32)v.z) > SQ(260.0f))) {
+            v.y = (s16)GdfTune("arena.rim_height", 30.0f);
+        }
         v.x = (s16)CLAMP(v.x * k, -32000.0f, 32000.0f);
         v.z = (s16)CLAMP(v.z * k, -32000.0f, 32000.0f);
     }

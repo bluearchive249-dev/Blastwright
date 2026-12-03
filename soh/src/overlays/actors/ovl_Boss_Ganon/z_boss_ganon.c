@@ -6198,8 +6198,8 @@ void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper) {
         object_ik_DL_0151F0, object_ik_DL_015380, gIronKnuckleTorsoDL, object_ik_DL_01C6D8,
     };
     f32 sc = GdfTune("hero.armor_scale", 0.5f);
-    f32 pauldrons = GdfTune("hero.armor_pauldrons_scale", 1.0f);
-    f32 chest = GdfTune("hero.armor_chest_scale", 1.0f);
+    f32 pauldrons = GdfTune("hero.armor_pauldrons_scale", 1.5f);
+    f32 chest = GdfTune("hero.armor_chest_scale", 1.2f);
     s32 showPauldrons = GdfTune("hero.armor_pauldrons", 1.0f) != 0.0f;
     s32 showChest = GdfTune("hero.armor_chest", 1.0f) != 0.0f;
     s32 showBody = GdfTune("hero.armor_body", 0.0f) != 0.0f;
@@ -6218,7 +6218,7 @@ void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper) {
         memcpy(&c, sGdfArmorMtx[(sGdfArmorLimb[i] == 1) ? i : 20], sizeof(c));
         Matrix_Put(upper);
         Matrix_Translate(GdfTuneAt("hero.armor_offset", 0, 0.0f), GdfTuneAt("hero.armor_offset", 1, 0.0f),
-                         GdfTuneAt("hero.armor_offset", 2, 0.0f), MTXMODE_APPLY);
+                         GdfTuneAt("hero.armor_offset", 2, 110.0f), MTXMODE_APPLY);
         Matrix_RotateZYX((s16)(GdfTuneAt("hero.armor_rot", 0, 0.0f) * (0x8000 / 180.0f)),
                          (s16)(GdfTuneAt("hero.armor_rot", 1, 0.0f) * (0x8000 / 180.0f)),
                          (s16)(GdfTuneAt("hero.armor_rot", 2, 0.0f) * (0x8000 / 180.0f)), MTXMODE_APPLY);
