@@ -27,6 +27,7 @@ extern "C" {
 #include "variables.h"
 #include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
 #include "overlays/actors/ovl_En_Bom/z_en_bom.h"
+#include "objects/gameplay_field_keep/gameplay_field_keep.h"
 #include "overlays/actors/ovl_Magic_Fire/z_magic_fire.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
 #include "objects/object_link_boy/object_link_boy.h"
@@ -72,7 +73,7 @@ namespace {
 
 enum HeroAct : u8 { HA_NONE, HA_BOW, HA_BOMB, HA_DIN, HA_NAYRU, HA_DRINK, HA_RUSH, HA_BEAM, HA_HOOK,
                     // the Legendary Hero's own (phase 2)
-                    HA_ASTRA, HA_AETHER, HA_BIND, HA_FLY };
+                    HA_ASTRA, HA_AETHER, HA_BIND, HA_FLY, HA_CHUS, HA_HAMMER };
 
 #define HERO_ARROWS 8
 
@@ -140,6 +141,9 @@ struct HeroState {
     s16 nextSwing = 0;
     // his Light Aura, up while Ganondorf's Dark Aura is (frames it's been up)
     s16 lightAura = 0;
+    // the bombchu barrage's pillar of light (where, and for how long more)
+    Vec3f chuPillar = {};
+    s16 chuPillarT = 0;
 };
 HeroState sH;
 
@@ -1048,6 +1052,321 @@ void RunFly(PlayState* play, Player* hero, s16 t) {
     }
 }
 
+// ---- The Legendary Hero's items, made overpowering ----
+// The bombchu barrage: a score and more of bombchus pour out of a great pillar of light and run at Ganondorf along the
+// floor, turning after him (leaping up at him if he's in the air); five of them, at random, are rockets: fire behind
+// them, straight at him at an immense speed, turning only a little (a trident lunge gets out of the way)
+struct Chu {
+    bool on = false;
+    bool rocket = false, leaping = false;
+    Vec3f pos = {}, dir = {};
+    s16 yaw = 0, pitch = 0, t = 0, delay = 0;
+    f32 speed = 0.0f;
+};
+Chu sChus[40];
+
+// The Megaton Hammer of Justice: boulders of light out of the ground where it lands, coming for Ganondorf, slowly at
+// first and faster every frame, till they strike him or a wall
+struct Boulder {
+    bool on = false;
+    Vec3f pos = {}, dir = {};
+    f32 speed = 0.0f, spin = 0.0f;
+    s16 t = 0;
+};
+Boulder sBoulders[8];
+
+void ClearProjectiles() {
+    for (Chu& c : sChus) {
+        c.on = false;
+    }
+    for (Boulder& b : sBoulders) {
+        b.on = false;
+    }
+    sH.chuPillarT = 0;
+}
+
+void Blast(PlayState* play, Vec3f at, s16 scale) {
+    static Vec3f zero = { 0.0f, 0.0f, 0.0f };
+
+    EffectSsBomb2_SpawnLayered(play, &at, &zero, &zero, scale, 19);
+    SoundSource_PlaySfxAtFixedWorldPos(play, &at, 20, NA_SE_IT_BOMB_EXPLOSION);
+}
+
+// Ganondorf struck by one of them (no cape turns an explosion; a boulder of light it does, from the front)
+bool ProjectileHits(PlayState* play, Vec3f from, const char* dmgKey, f32 dmgDef, const char* flinchKey, f32 flinchDef,
+                    bool capeGuards) {
+    Player* player = GET_PLAYER(play);
+    Vec3f at = GanonChest(play);
+
+    if (capeGuards) {
+        s16 side = (s16)(Math_Vec3f_Yaw(&player->actor.world.pos, &from) - player->actor.shape.rot.y);
+        if (PlayAsGanondorf_IsCapeShielding() && (ABS(side) < (s16)Tune("hero.cape_front", 16384.0f, 0, 32767))) {
+            EffectSsHitMark_SpawnFixedScale(play, 1, &at);
+            Audio_PlayActorSound2(&player->actor, NA_SE_IT_SHIELD_REFLECT_SW);
+            return false;
+        }
+    }
+    if (player->invincibilityTimer <= 0) {
+        Player_InflictDamage(play, -(s32)Tune(dmgKey, dmgDef, 0, 255));
+        player->invincibilityTimer = (s8)Tune(flinchKey, flinchDef, 1, 100);
+    }
+    return true;
+}
+
+void UpdateProjectiles(PlayState* play, Player* hero) {
+    Player* player = GET_PLAYER(play);
+    Vec3f chest = GanonChest(play);
+    bool aloft = GanondorfAloft();
+
+    if (sH.chuPillarT > 0) {
+        sH.chuPillarT--;
+    }
+    for (Chu& c : sChus) {
+        if (!c.on) {
+            continue;
+        }
+        if (c.delay > 0) {
+            c.delay--;
+            continue;
+        }
+        c.t++;
+        bool boom = false, hit = false;
+        Vec3f was = c.pos;
+
+        if (c.rocket || c.leaping) {
+            // straight at him, turning only a little
+            Vec3f want = { chest.x - c.pos.x, chest.y - c.pos.y, chest.z - c.pos.z };
+            f32 l = MAX(sqrtf(SQ(want.x) + SQ(want.y) + SQ(want.z)), 1.0f);
+            f32 turn = c.rocket ? GdfTune("hero.chu_rocket_turn", 0.06f) : 0.2f;
+
+            c.dir.x += want.x / l * turn;
+            c.dir.y += want.y / l * turn;
+            c.dir.z += want.z / l * turn;
+            l = MAX(sqrtf(SQ(c.dir.x) + SQ(c.dir.y) + SQ(c.dir.z)), 0.001f);
+            c.dir.x /= l;
+            c.dir.y /= l;
+            c.dir.z /= l;
+            Math_StepToF(&c.speed, c.rocket ? GdfTune("hero.chu_rocket_speed", 45.0f) : 20.0f, c.rocket ? 8.0f : 3.0f);
+            c.pos.x += c.dir.x * c.speed;
+            c.pos.y += c.dir.y * c.speed;
+            c.pos.z += c.dir.z * c.speed;
+            c.yaw = Math_Atan2S(c.dir.z, c.dir.x);
+            c.pitch = (s16)-Math_Atan2S(sqrtf(SQ(c.dir.x) + SQ(c.dir.z)), c.dir.y);
+            if (c.rocket && ((c.t % 1) == 0)) {
+                Vec3f tail = { c.pos.x - c.dir.x * 15.0f, c.pos.y - c.dir.y * 15.0f, c.pos.z - c.dir.z * 15.0f };
+                SparkleAt(play, &tail, 255, 110, 20, 1100); // (its rocket's fire)
+                if ((c.t % 3) == 0) {
+                    Audio_PlayActorSound2(&player->actor, NA_SE_EV_FIRE_PILLAR_S - SFX_FLAG);
+                }
+            }
+            // into a wall or the floor: it goes off there
+            {
+                Vec3f res;
+                CollisionPoly* poly;
+                s32 bgId;
+                if (BgCheck_EntityLineTest1(&play->colCtx, &was, &c.pos, &res, &poly, true, true, true, true, &bgId)) {
+                    c.pos = res;
+                    boom = true;
+                }
+            }
+            if (c.t > (c.rocket ? 70 : 90)) {
+                boom = true;
+            }
+        } else {
+            // along the floor, turning after him
+            s16 to = Math_Vec3f_Yaw(&c.pos, &player->actor.world.pos);
+            Math_SmoothStepToS(&c.yaw, to, 3, (s16)Tune("hero.chu_turn", 1800.0f, 0, 0x8000), 0);
+            Math_StepToF(&c.speed, GdfTune("hero.chu_speed", 10.0f), 1.0f);
+            c.pos.x += Math_SinS(c.yaw) * c.speed;
+            c.pos.z += Math_CosS(c.yaw) * c.speed;
+            {
+                CollisionPoly* poly;
+                s32 bgId;
+                Vec3f probe = c.pos;
+                probe.y += 30.0f;
+                f32 floorY = BgCheck_EntityRaycastFloor3(&play->colCtx, &poly, &bgId, &probe);
+                if ((floorY < BGCHECK_Y_MIN + 1.0f) || (floorY > c.pos.y + 25.0f)) {
+                    boom = true; // (off the edge, or into a wall)
+                } else {
+                    c.pos.y = floorY;
+                }
+            }
+            c.pitch = 0;
+            // he's above: it leaps up at him
+            if (aloft && (Math_Vec3f_DistXZ(&c.pos, &player->actor.world.pos) < 90.0f)) {
+                c.leaping = true;
+                c.dir = { Math_SinS(c.yaw) * 0.3f, 1.0f, Math_CosS(c.yaw) * 0.3f };
+                Audio_PlayActorSound2(&player->actor, NA_SE_IT_BOMBCHU_MOVE);
+            }
+            if (c.t > (s16)Tune("hero.chu_life", 240.0f, 20, 2000)) {
+                boom = true;
+            }
+        }
+        if ((Math_Vec3f_DistXYZ(&c.pos, &chest) < 50.0f) ||
+            (!aloft && !c.rocket && !c.leaping && (Math_Vec3f_DistXZ(&c.pos, &player->actor.world.pos) < 40.0f))) {
+            boom = hit = true;
+        }
+        if (boom) {
+            c.on = false;
+            Blast(play, c.pos, c.rocket ? 140 : 90);
+            if (hit || (Math_Vec3f_DistXYZ(&c.pos, &chest) < 90.0f)) {
+                ProjectileHits(play, c.pos, c.rocket ? "hero.chu_rocket_damage" : "hero.chu_damage", c.rocket ? 4.0f : 2.0f,
+                               "hero.chu_flinch", 6.0f, false);
+            }
+        }
+    }
+    for (Boulder& b : sBoulders) {
+        if (!b.on) {
+            continue;
+        }
+        b.t++;
+        Vec3f was = b.pos;
+        Vec3f want = { chest.x - b.pos.x, chest.y - b.pos.y, chest.z - b.pos.z };
+        f32 l = MAX(sqrtf(SQ(want.x) + SQ(want.y) + SQ(want.z)), 1.0f);
+        f32 turn = GdfTune("hero.boulder_turn", 0.12f);
+
+        b.dir.x += want.x / l * turn;
+        b.dir.y += want.y / l * turn;
+        b.dir.z += want.z / l * turn;
+        l = MAX(sqrtf(SQ(b.dir.x) + SQ(b.dir.y) + SQ(b.dir.z)), 0.001f);
+        b.dir.x /= l;
+        b.dir.y /= l;
+        b.dir.z /= l;
+        b.speed += GdfTune("hero.boulder_accel", 0.3f); // (faster every frame)
+        b.pos.x += b.dir.x * b.speed;
+        b.pos.y += b.dir.y * b.speed;
+        b.pos.z += b.dir.z * b.speed;
+        b.spin += b.speed * 0.02f;
+        if ((b.t % 2) == 0) {
+            Sparkles(play, &b.pos, 1, 255, 240, 170);
+        }
+        if ((b.t % 8) == 0) {
+            Audio_PlayActorSound2(&player->actor, NA_SE_EV_STONE_ROLLING - SFX_FLAG);
+        }
+        bool shatter = false;
+        {
+            Vec3f res;
+            CollisionPoly* poly;
+            s32 bgId;
+            if (BgCheck_EntityLineTest1(&play->colCtx, &was, &b.pos, &res, &poly, true, false, true, true, &bgId)) {
+                b.pos = res;
+                shatter = true;
+            }
+        }
+        if (Math_Vec3f_DistXYZ(&b.pos, &chest) < GdfTune("hero.boulder_reach", 60.0f)) {
+            ProjectileHits(play, b.pos, "hero.boulder_damage", 6.0f, "hero.art_flinch", 20.0f, true);
+            shatter = true;
+        }
+        if (b.t > 400) {
+            shatter = true;
+        }
+        if (shatter) {
+            b.on = false;
+            Audio_PlayActorSound2(&player->actor, NA_SE_EV_WALL_BROKEN);
+            Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
+            Sparkles(play, &b.pos, 18, 255, 240, 170);
+            LightRing(play, b.pos, 255, 230, 120, 12, 36, 10);
+        }
+    }
+}
+
+// The barrage: he raises his hand, the pillar of light comes down ahead of him, and out of it they pour
+void RunChus(PlayState* play, Player* hero, s16 t) {
+    Player* player = GET_PLAYER(play);
+
+    if (t == 0) {
+        Anim(play, hero, gPlayerAnim_link_fighter_power_kiru_start, false);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+        sH.chuPillar = AheadOf(hero, 90.0f, 0.0f);
+        sH.chuPillarT = 50;
+        Audio_PlayActorSound2(&hero->actor, NA_SE_EV_TRIFORCE_FLASH);
+        LightRing(play, sH.chuPillar, 255, 240, 170, 20, 50, 16);
+    }
+    if (t == 6) {
+        s32 n = (s32)Tune("hero.chu_count", 24.0f, 1, 40);
+        s32 rockets = (s32)Tune("hero.chu_rockets", 5.0f, 0, 40);
+        s32 slot = 0;
+        s16 toward = Math_Vec3f_Yaw(&sH.chuPillar, &player->actor.world.pos);
+
+        for (s32 i = 0; (i < n) && (slot < ARRAY_COUNT(sChus)); i++) {
+            while ((slot < ARRAY_COUNT(sChus)) && sChus[slot].on) {
+                slot++;
+            }
+            if (slot >= ARRAY_COUNT(sChus)) {
+                break;
+            }
+            Chu& c = sChus[slot];
+            c = Chu();
+            c.on = true;
+            c.pos = sH.chuPillar;
+            c.pos.x += Rand_CenteredFloat(30.0f);
+            c.pos.z += Rand_CenteredFloat(30.0f);
+            c.yaw = (s16)(toward + (s16)Rand_CenteredFloat(0x8000)); // (out every way, then round after him)
+            c.delay = (s16)(i * 2);
+            c.speed = 4.0f;
+        }
+        // five of them, at random, rockets
+        for (s32 k = 0; k < rockets; k++) {
+            s32 i = (s32)Rand_ZeroFloat((f32)ARRAY_COUNT(sChus) - 0.01f);
+            for (s32 tries = 0; tries < ARRAY_COUNT(sChus); tries++, i = (i + 1) % ARRAY_COUNT(sChus)) {
+                if (sChus[i].on && !sChus[i].rocket) {
+                    Chu& c = sChus[i];
+                    c.rocket = true;
+                    c.pos.y += 40.0f;
+                    c.dir = { Math_SinS(c.yaw) * 0.4f, 0.6f, Math_CosS(c.yaw) * 0.4f };
+                    c.speed = 10.0f;
+                    c.delay = (s16)MIN(c.delay, 4); // (off at once)
+                    break;
+                }
+            }
+        }
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_BOMBCHU_MOVE);
+    }
+    if (t > 26) {
+        EndAct(play, hero);
+    }
+}
+
+// The Megaton Hammer of Justice: up over his head and down, and the boulders of light rise where it lands
+void RunHammer(PlayState* play, Player* hero, s16 t) {
+    s16 impact = (s16)Tune("hero.hammer_impact", 10.0f, 1, 60);
+
+    if (t == 0) {
+        hero->itemAction = hero->heldItemAction = PLAYER_IA_HAMMER;
+        Player_SetModelGroup(hero, PLAYER_MODELGROUP_HAMMER);
+        Anim(play, hero, gPlayerAnim_link_hammer_hit, false, -2.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+    }
+    if (t == impact) {
+        Player* player = GET_PLAYER(play);
+        Vec3f at = AheadOf(hero, 55.0f, 0.0f);
+        s32 n = (s32)Tune("hero.hammer_boulders", 4.0f, 1, ARRAY_COUNT(sBoulders));
+        s16 toward = Math_Vec3f_Yaw(&at, &player->actor.world.pos);
+
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_HAMMER_HIT);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_EXPLOSION_LIGHT);
+        LightRing(play, at, 255, 235, 140, 24, 60, 14);
+        Sparkles(play, &at, 20, 255, 240, 170);
+        for (s32 i = 0, made = 0; (i < ARRAY_COUNT(sBoulders)) && (made < n); i++) {
+            if (sBoulders[i].on) {
+                continue;
+            }
+            Boulder& b = sBoulders[i];
+            s16 a = (s16)(toward + (s16)(((f32)made - (f32)(n - 1) * 0.5f) * 0x1800));
+            b = Boulder();
+            b.on = true;
+            b.pos = at;
+            b.pos.y += 40.0f;
+            b.dir = { Math_SinS(a), 0.5f, Math_CosS(a) };
+            b.speed = GdfTune("hero.boulder_speed", 2.0f);
+            made++;
+        }
+    }
+    if (t > impact + 14) {
+        EndAct(play, hero);
+    }
+}
+
 void RunAct(PlayState* play, Player* hero, Input* input) {
     Player* player = GET_PLAYER(play);
     s16 t = sH.t++;
@@ -1176,6 +1495,12 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
             break;
         case HA_FLY:
             RunFly(play, hero, t);
+            break;
+        case HA_CHUS:
+            RunChus(play, hero, t);
+            break;
+        case HA_HAMMER:
+            RunHammer(play, hero, t);
             break;
         case HA_AETHER:
             RunAether(play, hero, t);
@@ -2546,6 +2871,7 @@ void RegisterHeroLink() {
         }
         sIntro = HeroIntro(); // (its camera went with the old scene)
         sTurn.cam = 0;
+        ClearProjectiles();
         sTurn.quake = -1;
         if ((scene != SCENE_GANONDORF_BOSS) && (scene != SCENE_SASATEST)) {
             sTurn = Turn();
@@ -2706,6 +3032,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
         sH.flyCd--;
     }
     LightAura(play, hero);
+    UpdateProjectiles(play, hero);
     LightArrowsReach(play);
     if (sH.nayru > 0) {
         sH.nayru--;
@@ -2790,7 +3117,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
 
             if (sLightHero && (Rand_ZeroOne() < p2)) {
                 // The Legendary Hero: any of his arts, the ones that bring Ganondorf down the likeliest while he's up
-                u8 pick[8];
+                u8 pick[12];
                 s32 n = 0;
                 bool aloft = GanondorfAloft();
                 bool floorThere = FloorAt(play, GET_PLAYER(play)->actor.world.pos, hero->actor.world.pos.y);
@@ -2818,6 +3145,12 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
                 }
                 if (d > 220.0f) {
                     pick[n++] = HA_BEAM;
+                }
+                if (Tune("hero.chus", 1.0f, 0, 1) && (d > 200.0f)) {
+                    pick[n++] = HA_CHUS;
+                }
+                if (Tune("hero.hammer", 1.0f, 0, 1) && (d > 150.0f)) {
+                    pick[n++] = HA_HAMMER;
                 }
                 if (n > 0) {
                     art = pick[(s32)Rand_ZeroFloat((f32)n - 0.01f)];
@@ -3086,6 +3419,69 @@ static void GdfHero_DrawArts(Player* hero, PlayState* play) {
             sFrom[i] = { at.x + sinf(a) * 260.0f, at.y + 320.0f, at.z + cosf(a) * 260.0f };
             DrawLightBeam(play, &sFrom[i], at, 0.012f, sMedalColor[i].r, sMedalColor[i].g, sMedalColor[i].b,
                           (u8)(k * 230.0f), (f32)play->gameplayFrames * 0.3f);
+        }
+    }
+    // The bombchu barrage: its pillar of light, and the bombchus themselves (blinking, the rockets' fire behind them)
+    if (sH.chuPillarT > 0) {
+        static Vec3f sTop;
+        f32 k = MIN((f32)sH.chuPillarT / 12.0f, 1.0f);
+        Vec3f foot = sH.chuPillar;
+
+        sTop = foot;
+        sTop.y += 1500.0f;
+        DrawLightBeam(play, &sTop, foot, 0.045f * (0.5f + 0.5f * k), 255, 220, 90, (u8)(k * 255.0f),
+                      (f32)play->gameplayFrames * 0.25f);
+    }
+    {
+        bool any = false;
+        for (const Chu& c : sChus) {
+            any = any || (c.on && (c.delay == 0));
+        }
+        if (any) {
+            u8 blink = (u8)(((play->gameplayFrames % 6) < 3) ? 209 : 60);
+
+            OPEN_DISPS(play->state.gfxCtx);
+            Gfx_SetupDL_25Opa(play->state.gfxCtx);
+            gDPSetEnvColor(POLY_OPA_DISP++, (u8)(9 + blink), 34, 0, 255);
+            for (const Chu& c : sChus) {
+                if (!c.on || (c.delay > 0)) {
+                    continue;
+                }
+                Matrix_Translate(c.pos.x, c.pos.y, c.pos.z, MTXMODE_NEW);
+                Matrix_RotateY((f32)BINANG_TO_RAD(c.yaw), MTXMODE_APPLY);
+                Matrix_RotateX((f32)BINANG_TO_RAD(c.pitch), MTXMODE_APPLY);
+                Matrix_Scale(0.01f, 0.01f, 0.01f, MTXMODE_APPLY);
+                gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+                gSPDisplayList(POLY_OPA_DISP++, (Gfx*)gBombchuDL);
+            }
+            CLOSE_DISPS(play->state.gfxCtx);
+        }
+    }
+    // The Megaton Hammer's boulders of light
+    {
+        bool any = false;
+        for (const Boulder& b : sBoulders) {
+            any = any || b.on;
+        }
+        if (any) {
+            OPEN_DISPS(play->state.gfxCtx);
+            Gfx_SetupDL_25Opa(play->state.gfxCtx);
+            POLY_OPA_DISP = Gfx_SetFog2(POLY_OPA_DISP, 255, 235, 150, 0, 0, 3000);
+            for (const Boulder& b : sBoulders) {
+                if (!b.on) {
+                    continue;
+                }
+                f32 sc = GdfTune("hero.boulder_scale", 0.12f);
+                Matrix_Translate(b.pos.x, b.pos.y - 25.0f, b.pos.z, MTXMODE_NEW);
+                Matrix_RotateY(b.spin, MTXMODE_APPLY);
+                Matrix_RotateX(b.spin * 1.3f, MTXMODE_APPLY);
+                Matrix_Scale(sc, sc, sc, MTXMODE_APPLY);
+                gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+                gDPSetPrimColor(POLY_OPA_DISP++, 0, 0, 255, 245, 200, 255);
+                gSPDisplayList(POLY_OPA_DISP++, (Gfx*)gSilverRockDL);
+            }
+            POLY_OPA_DISP = Play_SetFog(play, POLY_OPA_DISP);
+            CLOSE_DISPS(play->state.gfxCtx);
         }
     }
     if (!sH.beamOn && !sH.hookOut) {
