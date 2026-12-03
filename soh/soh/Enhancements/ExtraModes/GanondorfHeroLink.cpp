@@ -2898,6 +2898,11 @@ void RegisterHeroLink() {
         SpawnPendingHero();
         if (gPlayState != nullptr) {
             TurnUpdate(gPlayState);
+            // Phase 2's music, kept from here too: the Hero's own update stops while Ganondorf holds him (the grab),
+            // and the music, not kept, faded out and started again from its intro
+            if (GdfArena_Active() && sFightStarted && (sH.fallenT == 0) && (gPlayState->sceneNum == SCENE_SASATEST)) {
+                GanondorfBossMusic_Keep("phase2");
+            }
         }
         // (the intro can't outlive him: if he's gone, or it runs far too long, it ends and the fight is on)
         static s32 sIntroFrames = 0;

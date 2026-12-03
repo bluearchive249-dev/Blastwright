@@ -47,6 +47,7 @@ s32 GdfHero_GanondorfStunned(void);
 #include "PlayAsGanondorf.h"
 #include "GanondorfInvasion.h"
 #include "GanondorfTuning.h"
+#include "GanondorfLightArena.h"
 
 #define CVAR_PLAY_AS_GDF(var) CVAR_ENHANCEMENT("PlayAsGanondorf." var)
 #define CVAR_PLAY_AS_GDF_ENABLED CVAR_PLAY_AS_GDF("Enabled")
@@ -148,6 +149,9 @@ static bool IsGanonAllowedHere(PlayState* play) {
 
     if (scene == SCENE_GANON_BOSS) {
         return false;
+    }
+    if (scene == SCENE_SASATEST) {
+        return GdfArena_Active(); // (the Light arena, against the Legendary Hero)
     }
     if (scene <= SCENE_GANONS_TOWER_COLLAPSE_EXTERIOR) {
         return scene != SCENE_TREASURE_BOX_SHOP;
