@@ -213,12 +213,12 @@ void OnOpenText(uint16_t* textId, bool* loadFromMessageTable) {
         return;
     }
     if (*textId == TEXT_MALON_MENU) {
-        ShowText((std::string("Where to, Mister?&") + CustomMessage::THREE_WAY_CHOICE() +
-                  "%gThe cutscenes&The Hero&Nowhere, thanks%w")
+        ShowText((std::string("Hello!&") + CustomMessage::THREE_WAY_CHOICE() +
+                  "%gCutscene Select&Link&Goodbye%w")
                      .c_str());
     } else if (*textId == TEXT_MALON_FIGHTS) {
-        ShowText((std::string("Where will you face him?&") + CustomMessage::THREE_WAY_CHOICE() +
-                  "%gAt the tower top&In the Light arena&Nowhere, thanks%w")
+        ShowText((std::string("Choose where to fight him&") + CustomMessage::THREE_WAY_CHOICE() +
+                  "%gGanondorf's Tower&Legendary Hero's Arena&Goodbye%w")
                      .c_str());
     } else {
         ShowText((std::string("Which one?&") + CustomMessage::THREE_WAY_CHOICE() +
