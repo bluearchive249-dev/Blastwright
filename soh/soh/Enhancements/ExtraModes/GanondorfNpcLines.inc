@@ -579,7 +579,7 @@
 { 0x7000, { 0, 0, "I can't catch that Cucco! ...Eek!\x01""A Gerudo!\x02""" } },
 { 0x7001, { 0, 0, "Huff huff! I'm late! I'm late! For\x01""a very important date! Out of\x01""your way-- ...out of your way,\x01""PLEASE, sir!\x02""" } },
 { 0x7008, { 2, 0, "He's not moving anymore...\x02""" } },
-{ 0x7009, { 0, 3, "\x1A""Can you see the man in that\x01""window? ...No. Of course not.\x01""You're standing right here.\x04""You are Ganondorf, leader of\x01""the Gerudo, who hail from the\x01""desert far to the west.\x04""You swear allegiance to my\x01""father, but I know you are not\x01""sincere.\x04""The dark clouds that covered\x01""Hyrule in my dream... They were\x01""you. I'm not afraid to say it to\x01""your face.\x02""" } },
+{ 0x7009, { 0, 3, "\x1A""Can you see the man in that\x01""window? ...No. Of course not.\x01""You're standing right here.\x04""You are Ganondorf, leader of\x01""the Gerudo, who hail from the\x01""desert far to the west.\x04""You swear allegiance to my\x01""father, but I know you are not\x01""sincere.\x04""The corrupted light that\x01""covered Hyrule in my dream...\x01""It was you. I'm not afraid to\x01""say it to your face.\x02""" } },
 { 0x700D, { 0, 0, "What a strange shop! I wonder\x01""when it'll be open for business.\x01""I read the sign there, but it\x04""still seems weird! ...Please don't\x01""rob it.\x02""" } },
 { 0x700E, { 0, 0, "It seems like it's taking forever\x01""for dawn to come...\x04""The view of Hyrule Castle in\x01""the morning sun is so fantastic!\x01""...You're not going to take it,\x01""are you?\x02""" } },
 { 0x700F, { 0, 0, "To save the forest girl, you\x01""need another skill... Head to\x01""Kakariko Village!\x02""" } },

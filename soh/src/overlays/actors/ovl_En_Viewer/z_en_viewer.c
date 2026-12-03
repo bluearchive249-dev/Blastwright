@@ -1067,6 +1067,10 @@ static void EnViewer_DrawVillainStanding(EnViewer* this, PlayState* play) {
     // (Link's size against Ganondorf's: the cutscene's 0.1 is his normal size, so the laughing giant stays a giant)
     f32 scale = 0.01f * (this->actor.scale.x / 0.1f);
 
+    // (Zelda's courtyard window: the cutscene's own size is Ganondorf's, which leaves Link barely there; his own here)
+    if ((play->sceneNum == SCENE_CASTLE_COURTYARD_ZELDA) || (play->sceneNum == SCENE_CASTLE_COURTYARD_GUARDS_DAY)) {
+        scale *= GdfTune("villain.courtyard_scale", 2.2f);
+    }
     if (!sVsReady || (play->csCtx.state == CS_STATE_IDLE)) {
         return;
     }
