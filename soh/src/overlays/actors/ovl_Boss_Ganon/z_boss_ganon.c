@@ -18350,7 +18350,42 @@ static void BossGanon_Player_KeepFloatRoot(BossGanon* this) {
     }
 }
 
+// SoH: "Play as Ganondorf", the Legendary Hero's Light Aura against his Dark Aura: it presses the dark back, and when
+// it's pressed small enough it breaks (he's thrown out of it, staggered, and can't raise it again for a while)
+static u32 sGdfAuraLockedUntil = 0;
+
+s32 BossGanon_Player_InDarkAura(void) {
+    return (sPlayerGanondorf != NULL) && (sPlayerGanondorf->actor.update != NULL) &&
+           (sPlayerGanondorf->actionFunc == BossGanon_Player_DarkAura);
+}
+
+f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink) {
+    BossGanon* gdf = sPlayerGanondorf;
+
+    if (!BossGanon_Player_InDarkAura()) {
+        return 0.0f;
+    }
+    gdf->playerAuraScale = MAX(gdf->playerAuraScale - shrink, 0.0f);
+    return gdf->playerAuraScale / GDF_AURA_MAX_SCALE;
+}
+
+void BossGanon_Player_BreakDarkAura(PlayState* play, s16 lockout) {
+    BossGanon* gdf = sPlayerGanondorf;
+
+    if (!BossGanon_Player_InDarkAura()) {
+        return;
+    }
+    sGdfAuraLockedUntil = play->gameplayFrames + (u32)MAX(lockout, 0);
+    gdf->playerAuraScale = 0.0f;
+    BossGanon_Player_SetupFloat(gdf, play);
+}
+
 void BossGanon_Player_SetupDarkAura(BossGanon* this, PlayState* play) {
+    // SoH: broken by the Legendary Hero's light: not again yet
+    if (play->gameplayFrames < sGdfAuraLockedUntil) {
+        Audio_PlayActorSound2(&this->actor, NA_SE_SY_ERROR);
+        return;
+    }
     // Invasion mode: his attacks cost magic
     if (!GdfInvasion_PayAttack(20)) {
         return;

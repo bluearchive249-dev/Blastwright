@@ -250,6 +250,11 @@ typedef struct BossGanon {
 s32 BossGanon_Player_IsBusy(Actor* thisx);
 s32 BossGanon_Player_BusyReason(Actor* thisx); // (for the log: which busy action, 0 none)
 void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper); // the Legendary Hero's armour, on his upper body
+// The Legendary Hero's Light Aura against the Dark Aura: whether it's up; pressed smaller (returns how much is left,
+// 1 full); broken (he's out of it, and can't raise it again for "lockout" frames)
+s32 BossGanon_Player_InDarkAura(void);
+f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
+void BossGanon_Player_BreakDarkAura(PlayState* play, s16 lockout);
 s32 BossGanon_Player_IsHolding(void);
 s32 BossGanon_Player_InStance(void); // his sword or trident is out
 s32 BossGanon_Player_TryBreakKick(Actor* thisx, PlayState* play); // A at a shut door: he kicks it in

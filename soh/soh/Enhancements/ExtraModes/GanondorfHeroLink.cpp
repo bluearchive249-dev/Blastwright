@@ -50,6 +50,9 @@ void BossGanon_Player_HeroIntroSet(PlayState* play, s32 phase);
 void PlayAsGanondorf_StartLevitating(void);
 void BossGanon_Player_CsStagger(s16 frames);
 void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper);
+s32 BossGanon_Player_InDarkAura(void);
+f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
+void BossGanon_Player_BreakDarkAura(PlayState* play, s16 lockout);
 void BossGanon_Player_StartLightStun(s16 frames);
 void BossGanon_Player_StartBallShock(s16 frames);
 s32 BossGanon_Player_LightStunned(void);
@@ -135,6 +138,8 @@ struct HeroState {
     bool flyDown = false;
     // up close on the floor: frames to his next swing
     s16 nextSwing = 0;
+    // his Light Aura, up while Ganondorf's Dark Aura is (frames it's been up)
+    s16 lightAura = 0;
 };
 HeroState sH;
 
@@ -870,6 +875,62 @@ void RunBind(PlayState* play, Player* hero, s16 t) {
     }
     if (t > charge + 16) {
         EndAct(play, hero);
+    }
+}
+
+// His Light Aura: the moment Ganondorf raises his Dark Aura, the Legendary Hero's own light flares up round him. It
+// keeps the dark off him (nothing of it hurts him), presses it back while he's near, and once it's pressed small
+// enough it breaks: Ganondorf is thrown out of it, staggered, and can't raise it again for a while. No camping in it.
+void LightAura(PlayState* play, Player* hero) {
+    bool up = sLightHero && (sH.fallenT == 0) && !sTurn.on && Tune("hero.light_aura", 1.0f, 0, 1) &&
+              BossGanon_Player_InDarkAura();
+    Vec3f chest = hero->actor.world.pos;
+
+    chest.y += 40.0f;
+    if (!up) {
+        sH.lightAura = 0;
+        return;
+    }
+    if (sH.lightAura++ == 0) {
+        Audio_PlayActorSound2(&hero->actor, NA_SE_EV_TRIFORCE_FLASH);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+        Sparkles(play, &chest, 24, 255, 255, 210);
+        LightRing(play, chest, 255, 255, 230, 20, 50, 14);
+    }
+    // (it, round him: rings of light rising off him, sparkles, a hum)
+    if ((sH.lightAura % 6) == 0) {
+        Vec3f foot = hero->actor.world.pos;
+        foot.y += 2.0f;
+        LightRing(play, foot, 255, 235, 140, 16, 36, 12);
+    }
+    Sparkles(play, &chest, 2, 255, 240, 170);
+    if ((sH.lightAura % 20) == 1) {
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_CHARGE);
+    }
+    // It presses the dark back while he's near it
+    Player* player = GET_PLAYER(play);
+    f32 d = Math_Vec3f_DistXYZ(&hero->actor.world.pos, &player->actor.world.pos);
+    if (d < GdfTune("hero.light_aura_reach", 450.0f)) {
+        f32 left = BossGanon_Player_PressDarkAura(play, GdfTune("hero.light_aura_press", 0.045f));
+
+        if ((sH.lightAura % 4) == 0) {
+            // (where the two meet: light striking the dark)
+            Vec3f mid = { (hero->actor.world.pos.x + player->actor.world.pos.x) * 0.5f, chest.y + 20.0f,
+                          (hero->actor.world.pos.z + player->actor.world.pos.z) * 0.5f };
+            Sparkles(play, &mid, 3, 255, 255, 230);
+            Audio_PlayActorSound2(&player->actor, NA_SE_EN_GANON_HIT_THUNDER);
+        }
+        if (left < GdfTune("hero.light_aura_break_at", 0.25f)) {
+            Vec3f at = GanonChest(play);
+
+            BossGanon_Player_BreakDarkAura(play, (s16)Tune("hero.light_aura_lockout", 200.0f, 0, 5000));
+            BossGanon_Player_CsStagger((s16)Tune("hero.light_aura_stagger", 40.0f, 0, 600));
+            Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
+            LightRing(play, at, 255, 255, 230, 24, 70, 16);
+            LightRing(play, at, 255, 220, 90, 14, 45, 20);
+            Sparkles(play, &at, 30, 255, 240, 170);
+            sH.lightAura = 0;
+        }
     }
 }
 
@@ -2644,6 +2705,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     if ((sH.flyCd > 0) && (sH.act == HA_NONE)) {
         sH.flyCd--;
     }
+    LightAura(play, hero);
     LightArrowsReach(play);
     if (sH.nayru > 0) {
         sH.nayru--;
@@ -2872,6 +2934,11 @@ extern "C" s32 GdfHero_TakeHit(Player* hero, PlayState* play) {
     s32 dmg = hero->actor.colChkInfo.damage;
     s32 div = Tune("hero.defence", 2.0f, 1, 16);
 
+    if (sH.lightAura > 0) {
+        // His Light Aura: the dark doesn't touch him
+        hero->actor.colChkInfo.damage = 0;
+        return false;
+    }
     if (sH.nayru > 0) {
         // Nayru's Love: nothing gets through
         Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SHIELD_REFLECT_SW);
@@ -3095,9 +3162,10 @@ extern "C" void GdfHero_Draw(Player* hero, PlayState* play) {
                                     4300 - (s32)(Math_CosS((s16)(play->gameplayFrames * 0x600)) * 900.0f));
         fog = true;
     } else if (sLightHero) {
-        // The Legendary Hero: the Light Arrow's gold about him, breathing
+        // The Legendary Hero: the Light Arrow's gold about him, breathing (blazing, with his Light Aura up)
         POLY_OPA_DISP = Gfx_SetFog2(POLY_OPA_DISP, 255, 235, 150, 0, 0,
-                                    4600 - (s32)(Math_CosS((s16)(play->gameplayFrames * 0x400)) * 500.0f));
+                                    ((sH.lightAura > 0) ? 3600 : 4600) -
+                                        (s32)(Math_CosS((s16)(play->gameplayFrames * 0x400)) * 500.0f));
         fog = true;
     }
     func_8002EBCC(&hero->actor, play, 0);
