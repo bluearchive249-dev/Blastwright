@@ -743,11 +743,6 @@ void EnTorch2_Update(Actor* thisx, PlayState* play2) {
 
     play->playerUpdate(this, play, input);
 
-    // The Hero: after his own update (the Legendary Hero's speed, his float, his sword's light)
-    if (GdfHero_Is(thisx)) {
-        GdfHero_AfterUpdate(this, play);
-    }
-
     // Invasion mode: his copy in Ganondorf's game only shows him (no hurting, no getting hurt)
     if (GdfInvasion_IsInvader()) {
         this->meleeWeaponQuads[0].base.atFlags &= ~AT_ON;
@@ -850,6 +845,11 @@ void EnTorch2_Update(Actor* thisx, PlayState* play2) {
     this->actor.focus.pos = this->actor.world.pos;
     this->actor.focus.pos.y += 20.0f;
     this->actor.shape.yOffset = sSwordJumpHeight;
+
+    // The Hero: after all of his update (the Legendary Hero's speed, his float on top of the above, his sword's light)
+    if (GdfHero_Is(thisx)) {
+        GdfHero_AfterUpdate(this, play);
+    }
 }
 
 s32 EnTorch2_OverrideLimbDraw(PlayState* play, s32 limbIndex, Gfx** dList, Vec3f* pos, Vec3s* rot, void* thisx,

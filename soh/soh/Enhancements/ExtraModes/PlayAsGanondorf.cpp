@@ -26,6 +26,7 @@
 
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <SDL2/SDL.h>
+#include <spdlog/spdlog.h>
 
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/ShipInit.hpp"
@@ -434,13 +435,41 @@ static void UpdateLevitation(PlayState* play, Player* player, BossGanon* dorf) {
     }
     player->yaw = player->actor.world.rot.y = player->actor.shape.rot.y;
 
+    Vec3f before = player->actor.world.pos;
     player->actor.world.pos.x += Math_SinS(sMoveYaw) * sLevitateSpeed;
     player->actor.world.pos.z += Math_CosS(sMoveYaw) * sLevitateSpeed;
     player->actor.world.pos.y = sLevitateY;
+    Vec3f moved = player->actor.world.pos;
 
     // Walls and ceilings still stop him
     Actor_UpdateBgCheckInfo(play, &player->actor, 26.0f, 18.0f, Player_GetHeight(player), 1 | 2);
     sLevitateY = player->actor.world.pos.y;
+
+    // (the log, to find why levitating can leave him stuck in place: each half second the stick's held and he
+    // hasn't moved)
+    {
+        static s32 sStuckFrames = 0;
+        f32 rawMag;
+        s16 rawAngle;
+
+        func_80077D10(&rawMag, &rawAngle, input);
+        if ((rawMag >= 8.0f) && (SQ(player->actor.world.pos.x - before.x) + SQ(player->actor.world.pos.z - before.z) <
+                                 0.25f)) {
+            if ((++sStuckFrames % 10) == 1) {
+                SPDLOG_INFO("[GdfLevitate] stuck: stick {:.1f} busy {} action {} speed {:.2f} target {:.2f} wanted "
+                            "({:.1f},{:.1f}) got ({:.1f},{:.1f}) from ({:.1f},{:.1f}) wall {} st1 {:08X} st2 {:08X} "
+                            "focus {} grounded {}",
+                            rawMag, BossGanon_Player_BusyReason(&dorf->actor),
+                            (void*)dorf->actionFunc, sLevitateSpeed, targetSpeed, moved.x, moved.z,
+                            player->actor.world.pos.x, player->actor.world.pos.z, before.x, before.z,
+                            (player->actor.bgCheckFlags & BGCHECKFLAG_WALL) ? 1 : 0, player->stateFlags1,
+                            player->stateFlags2, (player->focusActor != NULL) ? player->focusActor->id : -1,
+                            (player->actor.bgCheckFlags & BGCHECKFLAG_GROUND) ? 1 : 0);
+            }
+        } else {
+            sStuckFrames = 0;
+        }
+    }
 
     // Link's own falling does nothing while levitating
     player->linearVelocity = 0.0f;

@@ -8136,6 +8136,27 @@ s32 BossGanon_Player_IsBusy(Actor* thisx) {
     // Not the dark aura: he moves freely while holding it. Nor the trident's flight: he walks about while it's out
 }
 
+// (for the log: which of the above has him busy, 0 none; and his action, as an address)
+s32 BossGanon_Player_BusyReason(Actor* thisx) {
+    BossGanon* this = (BossGanon*)thisx;
+    BossGanonActionFunc busy[] = { BossGanon_Player_ChargeLightBall, BossGanon_Player_Throw,      BossGanon_Player_ChargeBigMagic,
+                     BossGanon_Player_Pound,           BossGanon_Player_Block,      BossGanon_Player_Laugh,
+                     BossGanon_Player_Organ,           BossGanon_Player_SwordAttack, BossGanon_Player_SwordDash,
+                     BossGanon_Player_Land,            BossGanon_Player_TridentSpin, BossGanon_Player_GrabThrow,
+                     BossGanon_Player_SummonTrident,   BossGanon_Player_UnsummonTrident };
+    s32 i;
+
+    if ((thisx == NULL) || !GDF_IS_PLAYER(this)) {
+        return -1;
+    }
+    for (i = 0; i < ARRAY_COUNT(busy); i++) {
+        if (this->actionFunc == busy[i]) {
+            return i + 1;
+        }
+    }
+    return (sGdfBreakTimer > 0) ? 100 : 0;
+}
+
 // Whether Ganondorf is free to start something (used for levitation)
 s32 BossGanon_Player_CanAct(Actor* thisx) {
     BossGanon* this = (BossGanon*)thisx;

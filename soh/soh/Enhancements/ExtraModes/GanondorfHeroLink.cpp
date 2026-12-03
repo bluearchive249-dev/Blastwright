@@ -2117,28 +2117,24 @@ extern "C" void GdfHero_AfterUpdate(Player* hero, PlayState* play) {
     sHeroSeen = play->gameplayFrames;
     // (down and beaten, he's nothing; risen as the Legendary Hero in the turn, his cape and sword are already his)
     bool fighting = sH.fallenT == 0;
+    static f32 sHover = 0.0f; // (how high he floats this frame, over whatever else lifts him)
     if (!sLightHero || (!fighting && !sTurn.changed)) {
-        hero->actor.shape.yOffset = 0.0f;
+        sHover = 0.0f;
         return;
     }
     GdfHero_KeepCape(hero, play);
-    if (!fighting) {
-        hero->actor.shape.yOffset = 0.0f;
-    }
 
-    // He floats: borrowed from Ganondorf, a hand's breadth over the floor with a slow bob
+    // He floats: borrowed from Ganondorf, a hand's breadth over the floor with a slow bob; and he's really up there:
+    // his body's hitbox and where he's targeted rise with him (his sword's and shield's follow his model as it's drawn)
     {
         f32 hover = GdfTune("hero.phase2_hover", 30.0f) +
                     GdfTune("hero.phase2_bob", 6.0f) * sinf((f32)play->gameplayFrames * 0.12f);
-        f32 target = (sTurn.on || !fighting || !Tune("hero.phase2_float", 1.0f, 0, 1)) ? 0.0f : hover / hero->actor.scale.y;
-        Math_ApproachF(&hero->actor.shape.yOffset, target, 0.3f, 400.0f);
-    }
-    // (and he's really up there: his body's hitbox and where he's targeted rise with him; his sword's and shield's
-    // follow his model as it's drawn)
-    {
-        f32 up = hero->actor.shape.yOffset * hero->actor.scale.y;
-        hero->cylinder.dim.pos.y += (s16)up;
-        hero->actor.focus.pos.y += up;
+        f32 target = (sTurn.on || !fighting || !Tune("hero.phase2_float", 1.0f, 0, 1)) ? 0.0f : hover;
+
+        Math_ApproachF(&sHover, target, 0.3f, 4.0f);
+        hero->actor.shape.yOffset += sHover / hero->actor.scale.y;
+        hero->cylinder.dim.pos.y += (s16)sHover;
+        hero->actor.focus.pos.y += sHover;
     }
 
     // His speed: everything he covers on foot, more of it

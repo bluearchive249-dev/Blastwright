@@ -299,7 +299,22 @@ extern "C" void GdfArena_MakeCollision(CollisionHeader* header) {
     header->numVertices = (u16)sVtx.size();
     header->polyList = sPolys.data();
     header->numPolygons = (u16)sPolys.size();
-    header->surfaceTypeList = src->surfaceTypeList;
+    // Its surfaces, as plain ground: the Chamber's own point at its exits and its camera settings, which mean nothing
+    // here (the area outside its Triforce marked so, the only place levitating went wrong), and flag bits it has
+    // there that its middle doesn't
+    {
+        static std::vector<SurfaceType> sTypes;
+        u16 n = 0;
+        for (const CollisionPoly& p : sPolys) {
+            n = MAX(n, (u16)(p.type + 1));
+        }
+        sTypes.assign(src->surfaceTypeList, src->surfaceTypeList + n);
+        for (SurfaceType& t : sTypes) {
+            t.data[0] &= ~(u32)0x1FFF;     // (its camera setting and its exit)
+            t.data[1] &= ~(u32)0x1C000000; // (and the outer floor's extra bits)
+        }
+        header->surfaceTypeList = sTypes.data();
+    }
     header->numWaterBoxes = 0;
     header->minBounds = { (s16)CLAMP(src->minBounds.x * k - 200.0f, -32000.0f, 0.0f), (s16)(src->minBounds.y - 2000),
                           (s16)CLAMP(src->minBounds.z * k - 200.0f, -32000.0f, 0.0f) };
