@@ -135,7 +135,7 @@ struct HeroState {
     s16 bindT = 0, bindMax = 1;
     // His flight (Ganondorf's own levitation, borrowed): its speed, his strikes up there, the side he's making for
     f32 flySpeed = 0.0f;
-    s16 flyHits = 0, flySwing = 0, flyCd = 0;
+    s16 flyHits = 0, flySwing = 0, flyCd = 0, flyAround = 0, flyBlocked = 0;
     bool flyDown = false;
     // up close on the floor: frames to his next swing
     s16 nextSwing = 0;
@@ -954,6 +954,8 @@ void RunFly(PlayState* play, Player* hero, s16 t) {
         sH.flyHits = 0;
         sH.flySwing = 0;
         sH.flyDown = false;
+        sH.flyAround = 0;
+        sH.flyBlocked = 0;
         Anim(play, hero, gPlayerAnim_link_normal_fall_wait, true, -4.0f);
         Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
         Audio_PlayActorSound2(&hero->actor, NA_SE_EV_FAIRY_DASH);
@@ -992,7 +994,13 @@ void RunFly(PlayState* play, Player* hero, s16 t) {
         }
         return;
     }
-    // where he's making for: beside him at his own height, round at his back
+    // where he's making for: beside him at his own height, round at his back; but with Ganondorf turning to keep him in
+    // front (Z-targeting him), the back runs away round him as he goes, so after a moment he comes straight at the front
+    // instead (and his cape up there, Astra: strikes from every side)
+    bool front = (player->focusActor == &hero->actor) || (sH.flyAround > (s16)Tune("hero.fly_round_for", 25.0f, 0, 600));
+    if (front) {
+        back = Math_Vec3f_Yaw(&chest, pos);
+    }
     to.x = chest.x + Math_SinS(back) * r;
     to.z = chest.z + Math_CosS(back) * r;
     to.y = chest.y - 45.0f;
@@ -1006,11 +1014,14 @@ void RunFly(PlayState* play, Player* hero, s16 t) {
         if (dist > 1.0f) {
             f32 step = MIN(sH.flySpeed, dist);
 
-            // (round him, not through him: wide of him while he's still in front)
-            if ((dist > 90.0f) && (Math_Vec3f_DistXZ(pos, &chest) < 110.0f)) {
-                s16 a = (s16)(Math_Vec3f_Yaw(&chest, pos) + ((Math_Vec3f_Yaw(&chest, &to) - Math_Vec3f_Yaw(&chest, pos)) > 0
-                                                                  ? 0x2000
-                                                                  : -0x2000));
+            // (round him, not through him: wide of him while he's still in front; always the same way round, so he
+            // doesn't dither)
+            if (!front && (dist > 90.0f) && (Math_Vec3f_DistXZ(pos, &chest) < 110.0f)) {
+                sH.flyAround++;
+                if (sH.strafe == 0) {
+                    sH.strafe = ((s16)(Math_Vec3f_Yaw(&chest, &to) - Math_Vec3f_Yaw(&chest, pos)) > 0) ? 60 : -60;
+                }
+                s16 a = (s16)(Math_Vec3f_Yaw(&chest, pos) + ((sH.strafe > 0) ? 0x2000 : -0x2000));
                 to.x = chest.x + Math_SinS(a) * 110.0f;
                 to.z = chest.z + Math_CosS(a) * 110.0f;
                 dx = to.x - pos->x;
@@ -1034,7 +1045,12 @@ void RunFly(PlayState* play, Player* hero, s16 t) {
                 Anim(play, hero, (sH.flyHits % 2) ? gPlayerAnim_link_fighter_Lside_kiru : gPlayerAnim_link_fighter_Rside_kiru,
                      false, -1.0f);
                 Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
-                if (StrikeGanondorf(play, hero, "hero.fly_damage", 3.0f)) {
+                bool struck = StrikeGanondorf(play, hero, "hero.fly_damage", 3.0f);
+                if (!struck && (++sH.flyBlocked >= 2) && Tune("hero.astra", 1.0f, 0, 1)) {
+                    StartAct(play, hero, HA_ASTRA); // (the cape turns him from the front: from every side at once, then)
+                    return;
+                }
+                if (struck) {
                     sH.flyHits++;
                     if (sH.flyHits >= (s16)Tune("hero.fly_hits", 2.0f, 1, 20)) {
                         Vec3f at = chest;
