@@ -49,6 +49,7 @@ Actor* BossGanon_HeroIncomingBall(PlayState* play, Actor* hero, f32 range, s32* 
 void BossGanon_Player_HeroIntroSet(PlayState* play, s32 phase);
 void PlayAsGanondorf_StartLevitating(void);
 void BossGanon_Player_CsStagger(s16 frames);
+void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper);
 void BossGanon_Player_StartLightStun(s16 frames);
 void BossGanon_Player_StartBallShock(s16 frames);
 s32 BossGanon_Player_LightStunned(void);
@@ -1993,7 +1994,8 @@ static void DrawTurnOverlay() {
 
 // ---- The Legendary Hero: his cape of Light, his float, his speed, his sword's light ----
 static Vec3f sHeroShoulderL, sHeroShoulderR, sHeroBladeBase, sHeroBladeTip;
-static u8 sHeroLimbs = 0;        // drawn this frame: 1 his left shoulder, 2 his right, 4 his blade in hand
+static MtxF sHeroUpper;          // his upper body as drawn (for his armour)
+static u8 sHeroLimbs = 0;        // drawn this frame: 1 his left shoulder, 2 his right, 4 his blade in hand, 8 his upper body
 static Actor* sHeroActor = nullptr;
 static u32 sHeroSeen = 0;        // the last frame he was updated
 
@@ -2004,7 +2006,10 @@ extern "C" void GdfHero_CapeLimb(PlayState* play, Player* hero, int limbIndex) {
     if (!GdfHero_Is(&hero->actor)) {
         return;
     }
-    if (limbIndex == PLAYER_LIMB_L_SHOULDER) {
+    if (limbIndex == PLAYER_LIMB_UPPER) {
+        Matrix_Get(&sHeroUpper);
+        sHeroLimbs |= 8;
+    } else if (limbIndex == PLAYER_LIMB_L_SHOULDER) {
         Matrix_MultVec3f(&zero, &sHeroShoulderL);
         sHeroLimbs |= 1;
     } else if (limbIndex == PLAYER_LIMB_R_SHOULDER) {
@@ -2967,6 +2972,11 @@ extern "C" void GdfHero_Draw(Player* hero, PlayState* play) {
     CLOSE_DISPS(play->state.gfxCtx);
     GdfHero_DrawArts(hero, play);
     DrawMedallions(play, hero);
+    // The Legendary Hero's armour over his white tunic
+    if (sLightHero && (sHeroLimbs & 8)) {
+        BossGanon_Player_DrawHeroArmor(play, &sHeroUpper);
+    }
+    sHeroLimbs &= ~8;
 }
 
 extern "C" s32 GdfHero_OwnsMagic(Actor* magicParent) {

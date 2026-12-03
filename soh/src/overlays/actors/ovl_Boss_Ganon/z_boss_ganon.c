@@ -6186,6 +6186,88 @@ static void BossGanon_Player_DrawArmorOn(PlayState* play, MtxF* limbs, s32 fp) {
     BossGanon_Player_DrawLocket(play, limbs);
 }
 
+// SoH: "Play as Ganondorf", the Legendary Hero's armour over his white tunic: the same Iron Knuckle pieces Ganondorf
+// wears on his chest (the breastplate, its back plate, the pauldrons: all fitted to his torso), on the Hero's upper body
+// at his size, in bright polished steel and gold. Given the Hero's upper body limb as drawn (GanondorfHeroLink.cpp)
+void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper) {
+    static const char* sDLs[GDF_ARMOR_SLOTS] = {
+        object_ik_DL_01C7B8, object_ik_DL_01CEE0, object_ik_DL_01CB58, object_ik_DL_01CCA0, object_ik_DL_01D638,
+        object_ik_DL_01D2B0, object_ik_DL_01D3F8, NULL,                NULL,                object_ik_DL_01C130,
+        object_ik_DL_01BE98, NULL,                object_ik_DL_016118, object_ik_DL_01C550, object_ik_DL_01C2B8,
+        object_ik_DL_016340, object_ik_DL_016658, object_ik_DL_0164A0, object_ik_DL_016568, object_ik_DL_016278,
+        object_ik_DL_0151F0, object_ik_DL_015380, gIronKnuckleTorsoDL, object_ik_DL_01C6D8,
+    };
+    f32 sc = GdfTune("hero.armor_scale", 0.5f);
+    f32 pauldrons = GdfTune("hero.armor_pauldrons_scale", 1.0f);
+    f32 chest = GdfTune("hero.armor_chest_scale", 1.0f);
+    s32 showPauldrons = GdfTune("hero.armor_pauldrons", 1.0f) != 0.0f;
+    s32 showChest = GdfTune("hero.armor_chest", 1.0f) != 0.0f;
+    s32 showBody = GdfTune("hero.armor_body", 0.0f) != 0.0f;
+    Mtx* mtx;
+    s32 i;
+
+    if (GdfTune("hero.armor", 1.0f) == 0.0f) {
+        return;
+    }
+    mtx = Graph_Alloc(play->state.gfxCtx, GDF_ARMOR_SLOTS * sizeof(Mtx));
+    Matrix_Push();
+    for (i = 0; i < GDF_ARMOR_SLOTS; i++) {
+        MtxF c;
+
+        // (every piece as if on his chest: the ones that aren't are only there for the odd vertex that hangs off them)
+        memcpy(&c, sGdfArmorMtx[(sGdfArmorLimb[i] == 1) ? i : 20], sizeof(c));
+        Matrix_Put(upper);
+        Matrix_Translate(GdfTuneAt("hero.armor_offset", 0, 0.0f), GdfTuneAt("hero.armor_offset", 1, 0.0f),
+                         GdfTuneAt("hero.armor_offset", 2, 0.0f), MTXMODE_APPLY);
+        Matrix_RotateZYX((s16)(GdfTuneAt("hero.armor_rot", 0, 0.0f) * (0x8000 / 180.0f)),
+                         (s16)(GdfTuneAt("hero.armor_rot", 1, 0.0f) * (0x8000 / 180.0f)),
+                         (s16)(GdfTuneAt("hero.armor_rot", 2, 0.0f) * (0x8000 / 180.0f)), MTXMODE_APPLY);
+        Matrix_Scale(sc, sc, sc, MTXMODE_APPLY);
+        Matrix_Mult(&c, MTXMODE_APPLY);
+        if ((i >= 16) && (i <= 19)) {
+            Matrix_Scale(pauldrons, pauldrons, pauldrons, MTXMODE_APPLY);
+        } else if (i >= 20) {
+            Matrix_Scale(chest, chest, chest, MTXMODE_APPLY);
+        }
+        Matrix_ToMtx(&mtx[i], __FILE__, __LINE__);
+    }
+    Matrix_Pop();
+
+    OPEN_DISPS(play->state.gfxCtx);
+    Gfx_SetupDL_25Opa(play->state.gfxCtx);
+    // (bright steel, gold trim: the Hero's, not the black knight's)
+    gSPSegment(POLY_OPA_DISP++, 0x08,
+               BossGanon_Player_ArmorColor(play->state.gfxCtx, GdfTuneAt("hero.armor_metal", 0, 215),
+                                           GdfTuneAt("hero.armor_metal", 1, 222), GdfTuneAt("hero.armor_metal", 2, 235),
+                                           60, 65, 80));
+    gSPSegment(POLY_OPA_DISP++, 0x09,
+               BossGanon_Player_ArmorColor(play->state.gfxCtx, GdfTuneAt("hero.armor_trim", 0, 245),
+                                           GdfTuneAt("hero.armor_trim", 1, 210), GdfTuneAt("hero.armor_trim", 2, 110),
+                                           60, 45, 0));
+    gSPSegment(POLY_OPA_DISP++, 0x0D, mtx);
+    for (i = 16; i <= 23; i++) {
+        if (((i <= 19) && !showPauldrons) || (((i == 20) || (i == 21)) && !showChest) || ((i >= 22) && !showBody)) {
+            continue;
+        }
+        gSPMatrix(POLY_OPA_DISP++, &mtx[i], G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+        gSPDisplayList(POLY_OPA_DISP++, sDLs[i]);
+    }
+    Gfx_SetupDL_25Xlu(play->state.gfxCtx);
+    if (showChest) {
+        gSPMatrix(POLY_XLU_DISP++, &mtx[20], G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+        gSPDisplayList(POLY_XLU_DISP++, gIronKnuckleArmorRivetAndSymbolDL);
+        gSPMatrix(POLY_XLU_DISP++, &mtx[21], G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+        gSPDisplayList(POLY_XLU_DISP++, object_ik_DL_016CD8);
+    }
+    if (showPauldrons) {
+        gSPMatrix(POLY_XLU_DISP++, &mtx[16], G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+        gSPDisplayList(POLY_XLU_DISP++, object_ik_DL_016F88);
+        gSPMatrix(POLY_XLU_DISP++, &mtx[18], G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+        gSPDisplayList(POLY_XLU_DISP++, object_ik_DL_016EE8);
+    }
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
 static void BossGanon_Draw_Impl(Actor* thisx, PlayState* play) {
     s32 i;
     BossGanon* this = (BossGanon*)thisx;
