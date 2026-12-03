@@ -25,6 +25,9 @@
 void EnGanonMant_Init(Actor* thisx, PlayState* play);
 void EnGanonMant_Destroy(Actor* thisx, PlayState* play);
 void EnGanonMant_Update(Actor* thisx, PlayState* play);
+// SoH: the Legendary Hero's cape of Light (GanondorfHeroLink.cpp): still his, and where his shoulders are this frame
+s32 GdfHero_CapeKept(EnGanonMant* cape, PlayState* play);
+s32 GdfHero_CapePrepare(EnGanonMant* cape, PlayState* play);
 void EnGanonMant_Draw(Actor* thisx, PlayState* play);
 
 const ActorInit En_Ganon_Mant_InitVars = {
@@ -162,15 +165,15 @@ static s32 EnGanonMant_BuildPhantomTex(void) {
 // SoH: double-buffered vertices for the cape that owns them (only the player-controlled Ganondorf's cape).
 // Filled from the shared buffers once so texture coordinates and colors match.
 #define GANON_MANT_NUM_VTX 144
-// (A set each: his cape, and his cloak's two other pieces)
-static Vtx sOwnVertices[6][2][GANON_MANT_NUM_VTX];
-static u8 sOwnVerticesReady[6] = { false, false, false, false, false, false };
+// (A set each: his cape, and his cloak's other pieces; the last, the Legendary Hero's cape of Light)
+static Vtx sOwnVertices[7][2][GANON_MANT_NUM_VTX];
+static u8 sOwnVerticesReady[7] = { false, false, false, false, false, false, false };
 
 static Vtx* EnGanonMant_GetOwnVertices(EnGanonMant* this) {
     s32 set = ((this->actor.params >= PLAYER_GANONDORF_CLOAK_PARAMS) &&
                (this->actor.params <= PLAYER_GANONDORF_CAPELET3_PARAMS))
                   ? (this->actor.params - PLAYER_GANONDORF_CLOAK_PARAMS + 1)
-                  : 0;
+                  : (this->isHeroCape ? 6 : 0);
 
     if (!sOwnVerticesReady[set]) {
         Vtx* src1 = ResourceMgr_LoadVtxByName(SEGMENTED_TO_VIRTUAL(gMant1Vtx));
@@ -195,6 +198,11 @@ void EnGanonMant_Init(Actor* thisx, PlayState* play) {
     if (this->actor.params == LINK_GANON_CAPE_PARAMS) {
         this->isLinkCape = true;
         this->needsReset = true;
+    }
+    if (this->actor.params == HERO_LIGHT_CAPE_PARAMS) {
+        this->isHeroCape = true;
+        this->needsReset = true;
+        this->ownVertices = true;
     }
 
     if ((this->actor.params == PLAYER_GANONDORF_CAPE_PARAMS) ||
@@ -925,6 +933,16 @@ void EnGanonMant_Update(Actor* thisx, PlayState* play) {
         this->attachShouldersTimer -= 1.0f;
     }
 
+    // SoH: the Legendary Hero's cape goes when he does (nothing else of his own to do here)
+    if (this->isHeroCape) {
+        if (!GdfHero_CapeKept(this, play)) {
+            Actor_Kill(&this->actor);
+        } else {
+            this->actor.shape.rot.y = this->actor.parent->shape.rot.y;
+        }
+        return;
+    }
+
     this->actor.shape.rot.y = ganon->actor.shape.rot.y;
 
     if (this->tearTimer != 0) {
@@ -1055,14 +1073,20 @@ static void EnGanonMant_DrawFire(PlayState* play, Mtx* mtx, void* vtx, s32 ice) 
     // Two layers: the body of the fire, then a brighter flicker over it. Prim color, scroll speed down the cape
     static const u8 sFireLayers[2][4] = { { 200, 30, 0, 9 }, { 255, 110, 0, 15 } };
     static const u8 sIceLayers[2][4] = { { 70, 130, 220, 2 }, { 195, 225, 235, 3 } };
-    static const char* sKeys[2][2][2] = { { { "fire.layer1_color", "fire.layer1_speed" },
+    static const u8 sLightLayers[2][4] = { { 255, 210, 90, 6 }, { 255, 255, 235, 10 } };
+    static const char* sKeys[3][2][2] = { { { "fire.layer1_color", "fire.layer1_speed" },
                                             { "fire.layer2_color", "fire.layer2_speed" } },
                                           { { "ice.layer1_color", "ice.layer1_speed" },
-                                            { "ice.layer2_color", "ice.layer2_speed" } } };
-    const u8(*sDefault)[4] = ice ? sIceLayers : sFireLayers;
+                                            { "ice.layer2_color", "ice.layer2_speed" } },
+                                          { { "light.layer1_color", "light.layer1_speed" },
+                                            { "light.layer2_color", "light.layer2_speed" } } };
+    // (ice: 1, the Zora look; 2: the Legendary Hero's cape of light, flowing and flickering as the fire does)
+    s32 style = ice;
+    const u8(*sDefault)[4] = (style == 2) ? sLightLayers : style ? sIceLayers : sFireLayers;
     u8 sLayers[2][3];
     f32 speed[2];
-    f32 flow = GdfTune(ice ? "ice.flow_direction" : "fire.flow_direction", 1.0f); // (1: neck to hem, -1: up)
+    f32 flow = GdfTune((style == 2) ? "light.flow_direction" : style ? "ice.flow_direction" : "fire.flow_direction",
+                       1.0f); // (1: neck to hem, -1: up)
     Gfx* mant = ResourceMgr_LoadGfxByName(gMantDL);
     Gfx* geom = NULL;
     u32 frames = play->gameplayFrames;
@@ -1089,14 +1113,15 @@ static void EnGanonMant_DrawFire(PlayState* play, Mtx* mtx, void* vtx, s32 ice) 
     } else if ((geom == NULL) || (vtx == NULL)) {
         return;
     }
+    ice = (style == 1);
     EnGanonMant_BuildFlameMask(frames, ice);
     for (i = 0; i < 2; i++) {
         s32 c;
 
         for (c = 0; c < 3; c++) {
-            sLayers[i][c] = CLAMP((s32)GdfTuneAt(sKeys[ice ? 1 : 0][i][0], c, sDefault[i][c]), 0, 255);
+            sLayers[i][c] = CLAMP((s32)GdfTuneAt(sKeys[style][i][0], c, sDefault[i][c]), 0, 255);
         }
-        speed[i] = GdfTune(sKeys[ice ? 1 : 0][i][1], sDefault[i][3]) * flow;
+        speed[i] = GdfTune(sKeys[style][i][1], sDefault[i][3]) * flow;
     }
 
     OPEN_DISPS(play->state.gfxCtx);
@@ -1119,7 +1144,10 @@ static void EnGanonMant_DrawFire(PlayState* play, Mtx* mtx, void* vtx, s32 ice) 
     CLOSE_DISPS(play->state.gfxCtx);
     EnGanonMant_XluDepth(play);
     OPEN_DISPS(play->state.gfxCtx);
-    if (ice) {
+    if (style == 2) {
+        gDPSetEnvColor(POLY_XLU_DISP++, (u8)GdfTuneAt("light.glow_color", 0, 255),
+                       (u8)GdfTuneAt("light.glow_color", 1, 250), (u8)GdfTuneAt("light.glow_color", 2, 210), 255);
+    } else if (ice) {
         gDPSetEnvColor(POLY_XLU_DISP++, (u8)GdfTuneAt("ice.glow_color", 0, 240), (u8)GdfTuneAt("ice.glow_color", 1, 250),
                        (u8)GdfTuneAt("ice.glow_color", 2, 255), 255);
     } else {
@@ -1150,7 +1178,7 @@ static void EnGanonMant_DrawFire(PlayState* play, Mtx* mtx, void* vtx, s32 ice) 
     // tongues lick down the cape with the rest, four across it and two and a half down. Two sets, out of step and
     // offset half a flame, so they don't all flicker together. Their color runs from red at the edges to yellow at
     // the core; the hem's outline cuts them off too.
-    if (!ice && (GdfTune("fire.live_flames", 1.0f) != 0.0f) && EnGanonMant_LoadDeathFlames()) {
+    if ((style == 0) && (GdfTune("fire.live_flames", 1.0f) != 0.0f) && EnGanonMant_LoadDeathFlames()) {
         for (i = 0; i < 2; i++) {
             u32 f = (frames + i * 5) % 10;
 
@@ -2032,6 +2060,20 @@ void EnGanonMant_DrawCloak(PlayState* play, EnGanonMant* this) {
     mtx = MATRIX_NEWMTX(play->state.gfxCtx);
     gSPMatrix(POLY_OPA_DISP++, mtx, G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
 
+    // SoH: the Legendary Hero's cape: light, drawn as the flame cape is (see-through, flowing), in gold and white
+    if (this->isHeroCape) {
+        Vtx* own = EnGanonMant_GetOwnVertices(this);
+
+        if (own != NULL) {
+            if (GdfTune("cape.smooth", 1.0f) != 0.0f) {
+                FrameInterpolation_RecordSkinnedLimb(this, own, GANON_MANT_NUM_VTX);
+            }
+            EnGanonMant_DrawFire(play, mtx, own, 2);
+        }
+        CLOSE_DISPS(play->state.gfxCtx);
+        return;
+    }
+
     // set texture
     if (EnGanonMant_IsPhantom(this) && EnGanonMant_BuildPhantomTex()) {
         gSPInvalidateTexCache(POLY_OPA_DISP++, sPhantomMantTex);
@@ -2173,12 +2215,15 @@ void EnGanonMant_Draw(Actor* thisx, PlayState* play) {
         // SoH: Link isn't visible this frame (first person, hidden in a cutscene, ...)
         return;
     }
+    if (this->isHeroCape && !GdfHero_CapePrepare(this, play)) {
+        return; // (the Hero wasn't drawn this frame)
+    }
 
     if (this->updateHasRun) {
         // Only run this if update has run since last draw
 
         // Choose endpoints
-        if (this->isLinkCape) {
+        if (this->isLinkCape || this->isHeroCape) {
             // SoH: Link's cape always hangs from his shoulders; gravity etc. are set in PrepareDraw
             rightPos = &this->rightShoulderPos;
             leftPos = &this->leftShoulderPos;
@@ -2227,7 +2272,7 @@ void EnGanonMant_Draw(Actor* thisx, PlayState* play) {
             this->anchor = midpoint;
         }
 
-        if (this->isLinkCape) {
+        if (this->isLinkCape || this->isHeroCape) {
             this->anchor = midpoint;
 
             if (this->needsReset) {

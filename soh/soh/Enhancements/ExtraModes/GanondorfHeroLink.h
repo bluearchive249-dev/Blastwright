@@ -16,6 +16,7 @@ s32 GdfHero_Is(Actor* actor);
 void GdfHero_Init(Player* hero, PlayState* play);
 s32 GdfHero_Engages(Player* hero, PlayState* play); // he's seen Ganondorf: the fight starts
 void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 attacking); // before his update
+void GdfHero_AfterUpdate(Player* hero, PlayState* play);                       // after it
 s32 GdfHero_TakeHit(Player* hero, PlayState* play); // before his damage: false when it's ignored
 s32 GdfHero_Fallen(Player* hero, PlayState* play);  // beaten: true while he lies there (no fading away)
 void GdfHero_Draw(Player* hero, PlayState* play);

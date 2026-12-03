@@ -743,6 +743,11 @@ void EnTorch2_Update(Actor* thisx, PlayState* play2) {
 
     play->playerUpdate(this, play, input);
 
+    // The Hero: after his own update (the Legendary Hero's speed, his float, his sword's light)
+    if (GdfHero_Is(thisx)) {
+        GdfHero_AfterUpdate(this, play);
+    }
+
     // Invasion mode: his copy in Ganondorf's game only shows him (no hurting, no getting hurt)
     if (GdfInvasion_IsInvader()) {
         this->meleeWeaponQuads[0].base.atFlags &= ~AT_ON;

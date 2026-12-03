@@ -16,6 +16,7 @@
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/frame_interpolation.h"
 #include "soh/ShipInit.hpp"
+#include <vector>
 #include "soh/cvar_prefixes.h"
 #include <libultraship/bridge/consolevariablebridge.h>
 
@@ -36,6 +37,7 @@ extern "C" {
 #include "GanondorfDance.h"
 #include "GanondorfHeroLink.h"
 #include "GanondorfHeroTitle.h"
+#include "overlays/actors/ovl_En_Ganon_Mant/z_en_ganon_mant.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 extern PlayState* gPlayState;
 s32 Player_InflictDamage(PlayState* play, s32 damage);
@@ -56,13 +58,17 @@ void BossGanon_HeroReturnBall(PlayState* play, Actor* ball);
 int16_t OTRGetRectDimensionFromLeftEdge(float v);
 int16_t OTRGetRectDimensionFromRightEdge(float v);
 #include "textures/icon_item_gameover_static/icon_item_gameover_static.h"
+#include "textures/icon_item_static/icon_item_static.h"
+float OTRGetAspectRatio(void);
 }
 
 static void StunGanondorf(PlayState* play, bool light);
 
 namespace {
 
-enum HeroAct : u8 { HA_NONE, HA_BOW, HA_BOMB, HA_DIN, HA_NAYRU, HA_DRINK, HA_RUSH, HA_BEAM, HA_HOOK };
+enum HeroAct : u8 { HA_NONE, HA_BOW, HA_BOMB, HA_DIN, HA_NAYRU, HA_DRINK, HA_RUSH, HA_BEAM, HA_HOOK,
+                    // the Legendary Hero's own (phase 2)
+                    HA_ASTRA, HA_AETHER, HA_BIND };
 
 #define HERO_ARROWS 8
 
@@ -117,6 +123,11 @@ struct HeroState {
     Vec3f tip = {};
     bool hookOut = false, hooked = false;
     f32 fallVel = 0.0f;
+    // The Legendary Hero's arts: Astra's start, Aether's height, the Sages' bind on Ganondorf
+    s16 artYaw = 0;
+    bool foeAloft = false;
+    f32 artY = 0.0f;
+    s16 bindT = 0, bindMax = 1;
 };
 HeroState sH;
 
@@ -136,6 +147,7 @@ struct Turn {
     s16 flash = 0;      // frames of a white flash
     s16 quake = -1;
     u16 shimmer = 0;
+    s32 gen = 0;        // which turn (each one's cracks its own)
 };
 Turn sTurn;
 bool sLightHero = false; // the Hero is the Legendary Hero: phase 2
@@ -211,6 +223,25 @@ void Sparkles(PlayState* play, Vec3f* at, s32 count, u8 r, u8 g, u8 b) {
     }
 }
 
+// One sparkle just there (no spread)
+void SparkleAt(PlayState* play, Vec3f* at, u8 r, u8 g, u8 b, s16 scale = 900) {
+    static Vec3f accel = { 0.0f, 0.0f, 0.0f };
+    Color_RGBA8 prim = { 255, 255, 255, 255 };
+    Color_RGBA8 env = { r, g, b, 0 };
+    Vec3f vel = { Rand_CenteredFloat(1.0f), 0.6f + Rand_ZeroFloat(1.0f), Rand_CenteredFloat(1.0f) };
+
+    EffectSsKiraKira_SpawnDispersed(play, at, &vel, &accel, &prim, &env, scale, 14);
+}
+
+// A ring of light spreading out (the game's shockwave ring, in a colour)
+void LightRing(PlayState* play, Vec3f at, u8 r, u8 g, u8 b, s16 scale, s16 step, s16 life) {
+    static Vec3f zero = { 0.0f, 0.0f, 0.0f };
+    Color_RGBA8 prim = { 255, 255, 255, 255 };
+    Color_RGBA8 env = { r, g, b, 255 };
+
+    EffectSsBlast_Spawn(play, &at, &zero, &zero, &prim, &env, scale, step, 35, life);
+}
+
 // The way he faces: to Ganondorf
 void FaceFoe(Player* hero) {
     Math_SmoothStepToS(&hero->actor.shape.rot.y, hero->actor.yawTowardsPlayer, 2, 0x1800, 0x100);
@@ -237,8 +268,16 @@ void EndAct(PlayState* play, Player* hero) {
         sH.bomb->velocity.y = 2.0f; // (dropped where he stands, still lit)
     }
     sH.bomb = nullptr;
-    if ((sH.act == HA_RUSH) || (sH.act == HA_BEAM) || (sH.act == HA_HOOK)) {
+    if ((sH.act == HA_RUSH) || (sH.act == HA_BEAM) || (sH.act == HA_HOOK) || (sH.act >= HA_ASTRA)) {
         sH.specialCd = (s16)((f32)Tune("hero.special_wait", 360.0f, 30, 5000) + Rand_ZeroFloat(120.0f));
+        if (sLightHero) {
+            // (the Legendary Hero: his arts far more often, and more still near the end)
+            f32 k = GdfTune("hero.phase2_special_wait", 0.35f);
+            if (hero->actor.colChkInfo.health * 4 <= sH.maxHealth) {
+                k *= GdfTune("hero.phase2_desperate_wait", 0.6f);
+            }
+            sH.specialCd = (s16)MAX((f32)sH.specialCd * k, 20.0f);
+        }
     }
     sH.hookOut = sH.hooked = false;
     sH.act = HA_NONE;
@@ -622,6 +661,211 @@ void RunHook(PlayState* play, Player* hero, s16 t) {
     }
 }
 
+// ---- The Legendary Hero's arts (phase 2) ----
+// Ganondorf brought down out of the air: he drops, and kneels a moment where he lands
+void BringDown(PlayState* play) {
+    if (GanondorfAloft() && Tune("hero.phase2_grounds", 1.0f, 0, 1)) {
+        PlayAsGanondorf_KnockOutOfAir();
+        BossGanon_Player_CsStagger((s16)Tune("hero.bring_down_kneel", 45.0f, 0, 600));
+    }
+}
+
+// Astra: five strikes in a blink, each from another side of Ganondorf (he flashes from one to the next, a burst of
+// light where he was), wherever Ganondorf is, up in the air too; the last brings him down
+void RunAstra(PlayState* play, Player* hero, s16 t) {
+    s16 gap = (s16)Tune("hero.astra_gap", 6.0f, 2, 30);
+    s16 count = (s16)Tune("hero.astra_count", 5.0f, 1, 9);
+    s16 i = t / gap;
+    s16 k = t % gap;
+    Vec3f foe = GET_PLAYER(play)->actor.world.pos;
+
+    if (t == 0) {
+        sH.artYaw = (s16)Rand_CenteredFloat(65536.0f);
+        sH.foeAloft = GanondorfAloft();
+        sH.struck = false;
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+    }
+    if (i >= count) {
+        if (sH.foeAloft) {
+            hero->actor.velocity.y = 0.0f; // (he drops down after him)
+        }
+        EndAct(play, hero);
+        return;
+    }
+    if (sH.foeAloft) {
+        hero->actor.world.pos.y = foe.y - 20.0f; // (held up there beside him)
+        hero->actor.velocity.y = 0.0f;
+    }
+    if (k != 0) {
+        return;
+    }
+    {
+        Vec3f was = hero->actor.world.pos;
+        s16 a = (s16)(sH.artYaw + i * (s16)(0x10000 / MAX(count, 1)) * 2 + (s16)Rand_CenteredFloat(0x1000));
+        f32 r = GdfTune("hero.astra_radius", 80.0f);
+        Vec3f to = { foe.x + Math_SinS(a) * r, sH.foeAloft ? (foe.y - 20.0f) : was.y, foe.z + Math_CosS(a) * r };
+
+        was.y += 40.0f;
+        Sparkles(play, &was, 6, 255, 240, 170); // (where he was: a flash of him)
+        if (!sH.foeAloft && !FloorAt(play, to, was.y - 40.0f)) {
+            to = hero->actor.world.pos; // (no floor there: from where he is)
+        }
+        hero->actor.world.pos = hero->actor.prevPos = to;
+        if (!sH.foeAloft) {
+            ToFloor(play, hero);
+        }
+        hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = Math_Vec3f_Yaw(&to, &foe);
+        Anim(play, hero, (i % 2) ? gPlayerAnim_link_fighter_Lside_kiru : gPlayerAnim_link_fighter_Rside_kiru, false,
+             -1.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_EV_FAIRY_DASH);
+        if (i > 0) {
+            Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_N);
+        }
+        if (StrikeGanondorf(play, hero, "hero.astra_damage", 4.0f)) {
+            sH.struck = true;
+        }
+        to.y += 40.0f;
+        Sparkles(play, &to, 4, 255, 255, 200);
+        if ((i == count - 1) && sH.struck) {
+            BringDown(play);
+        }
+    }
+}
+
+// Aether: up after his sword into the air above Ganondorf, a moment at the top, then straight down onto him, blade
+// first, carrying him down with him, and a ring of light where he lands
+void RunAether(PlayState* play, Player* hero, s16 t) {
+    s16 rise = (s16)Tune("hero.aether_rise", 14.0f, 4, 60);
+    s16 hang = (s16)Tune("hero.aether_hang", 5.0f, 0, 60);
+    Vec3f foe = GET_PLAYER(play)->actor.world.pos;
+
+    if (t == 0) {
+        sH.from = hero->actor.world.pos;
+        sH.struck = false;
+        sH.lunge = 0;
+        sH.foeAloft = GanondorfAloft();
+        Anim(play, hero, gPlayerAnim_link_fighter_Lpower_jump_kiru, false, -2.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_CHARGE);
+    }
+    if (t <= rise) {
+        // up, over him
+        f32 u = (f32)t / rise;
+        f32 top = MAX(foe.y, sH.from.y) + GdfTune("hero.aether_height", 230.0f);
+
+        hero->actor.world.pos.x = sH.from.x + (foe.x - sH.from.x) * u;
+        hero->actor.world.pos.z = sH.from.z + (foe.z - sH.from.z) * u;
+        hero->actor.world.pos.y = sH.from.y + (top - sH.from.y) * sinf(u * (f32)M_PI * 0.5f);
+        hero->actor.velocity.y = 0.0f;
+        hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = hero->actor.yawTowardsPlayer;
+        Vec3f at = hero->actor.world.pos;
+        Sparkles(play, &at, 2, 255, 240, 170);
+        sH.artY = top;
+        return;
+    }
+    if (t <= rise + hang) {
+        hero->actor.world.pos.y = sH.artY;
+        hero->actor.velocity.y = 0.0f;
+        if (t == rise + hang) {
+            Anim(play, hero, gPlayerAnim_link_fighter_Lpower_jump_kiru_hit, false, -1.0f);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
+        }
+        return;
+    }
+    if (sH.lunge == 0) {
+        // down, onto him
+        Vec3f probe = hero->actor.world.pos;
+        CollisionPoly* poly;
+        s32 bgId;
+        f32 floorY;
+
+        probe.y += 10.0f;
+        floorY = BgCheck_EntityRaycastFloor3(&play->colCtx, &poly, &bgId, &probe);
+        hero->actor.world.pos.y -= GdfTune("hero.aether_fall", 45.0f);
+        hero->actor.velocity.y = 0.0f;
+        Vec3f at = hero->actor.world.pos;
+        at.y += 30.0f;
+        Sparkles(play, &at, 2, 255, 255, 200);
+        if (!sH.struck && (Math_Vec3f_DistXYZ(&hero->actor.world.pos, &foe) < GdfTune("hero.aether_reach", 110.0f))) {
+            sH.struck = true;
+            if (StrikeGanondorf(play, hero, "hero.aether_damage", 10.0f)) {
+                BringDown(play);
+            }
+        }
+        if ((floorY > (BGCHECK_Y_MIN + 1.0f)) && (hero->actor.world.pos.y <= floorY)) {
+            Vec3f ring;
+
+            hero->actor.world.pos.y = floorY;
+            Anim(play, hero, gPlayerAnim_link_fighter_jump_kiru_finsh_end, false, -1.0f);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_EXPLOSION_LIGHT);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_PL_LAND);
+            ring = hero->actor.world.pos;
+            ring.y += 5.0f;
+            LightRing(play, ring, 255, 220, 80, 20, 40, 14);
+            LightRing(play, ring, 255, 255, 230, 10, 25, 10);
+            Sparkles(play, &ring, 16, 255, 240, 170);
+            // the ring of light strikes him too, standing near
+            if (!sH.struck && !GanondorfAloft() &&
+                (Math_Vec3f_DistXZ(&hero->actor.world.pos, &foe) < GdfTune("hero.aether_wave", 170.0f))) {
+                sH.struck = true;
+                StrikeGanondorf(play, hero, "hero.aether_wave_damage", 6.0f);
+            }
+            sH.lunge = 1;
+            sH.beamRoll = 0.0f;
+        } else if (t > rise + hang + 60) {
+            EndAct(play, hero); // (nothing under him: the game takes him, and he's put back)
+        }
+        return;
+    }
+    sH.beamRoll += 1.0f;
+    if (sH.beamRoll > 12.0f) {
+        EndAct(play, hero);
+    }
+}
+
+// The Sages' bind: the blade raised, and six beams of light in the Sages' colours come down on Ganondorf from all
+// round and hold him: down out of the air, on his knees, for a few seconds. He's free to strike him meanwhile
+void RunBind(PlayState* play, Player* hero, s16 t) {
+    s16 charge = (s16)Tune("hero.bind_charge", 22.0f, 4, 120);
+
+    if (t == 0) {
+        Anim(play, hero, gPlayerAnim_link_fighter_power_kiru_start, false);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_CHARGE);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+    }
+    if (t < charge) {
+        Vec3f at = AheadOf(hero, 95.0f, 10.0f);
+        const Color_RGB8& c = sMedalColor[t % 6];
+
+        Sparkles(play, &at, 1, c.r, c.g, c.b);
+        return;
+    }
+    if (t == charge) {
+        Player* player = GET_PLAYER(play);
+        Vec3f at = GanonChest(play);
+
+        sH.bindMax = sH.bindT = (s16)Tune("hero.bind_frames", 70.0f, 10, 600);
+        Audio_PlayActorSound2(&player->actor, NA_SE_EV_TRIFORCE_FLASH);
+        Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
+        // (the Sages' power: his cape doesn't turn it)
+        if (GanondorfAloft()) {
+            PlayAsGanondorf_KnockOutOfAir();
+        }
+        BossGanon_Player_CsStagger((s16)(sH.bindT + 10));
+        if (player->invincibilityTimer <= 0) {
+            Player_InflictDamage(play, -(s32)Tune("hero.bind_damage", 4.0f, 0, 255));
+            player->invincibilityTimer = (s8)Tune("hero.art_flinch", 20.0f, 1, 100);
+        }
+        for (s32 i = 0; i < 6; i++) {
+            Sparkles(play, &at, 3, sMedalColor[i].r, sMedalColor[i].g, sMedalColor[i].b);
+        }
+    }
+    if (t > charge + 16) {
+        EndAct(play, hero);
+    }
+}
+
 void RunAct(PlayState* play, Player* hero, Input* input) {
     Player* player = GET_PLAYER(play);
     s16 t = sH.t++;
@@ -745,6 +989,15 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
             RunBeam(play, hero, t);
             break;
 
+        case HA_ASTRA:
+            RunAstra(play, hero, t);
+            break;
+        case HA_AETHER:
+            RunAether(play, hero, t);
+            break;
+        case HA_BIND:
+            RunBind(play, hero, t);
+            break;
         case HA_HOOK:
             RunHook(play, hero, t);
             break;
@@ -1170,7 +1423,9 @@ f32 Smooth(f32 k) {
 }
 
 void BeginTurn(PlayState* play, Player* hero) {
+    static s32 sGen = 0;
     sTurn = Turn();
+    sTurn.gen = ++sGen;
     sTurn.on = true;
     sTurn.floorY = hero->actor.world.pos.y;
     Player_SetCsAction(play, nullptr, 8); // (Ganondorf held for it)
@@ -1279,6 +1534,7 @@ void TurnHero(PlayState* play, Player* hero) {
             Audio_PlayActorSound2(&hero->actor, (i % 2) ? NA_SE_VO_LI_DAMAGE_S : NA_SE_VO_LI_FREEZE);
             Sfx_PlaySfxCentered(NA_SE_EV_LIGHT_GATHER);
             Sparkles(play, &chest, 20, c.r, c.g, c.b);
+            LightRing(play, chest, c.r, c.g, c.b, 10, 30, 12);
         }
     }
     if ((sec >= MEDAL_START) && (sec < 14.0f)) {
@@ -1315,9 +1571,28 @@ void TurnHero(PlayState* play, Player* hero) {
         Sfx_PlaySfxCentered(NA_SE_SY_HP_RECOVER);
         Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
         Sparkles(play, &chest, 40, 255, 255, 200);
+        // (rings of light bursting out of him, one after another)
+        LightRing(play, chest, 255, 255, 230, 20, 60, 16);
+        LightRing(play, chest, 255, 220, 90, 12, 40, 20);
+        Vec3f floor = hero->actor.world.pos;
+        floor.y = sTurn.floorY + 3.0f;
+        LightRing(play, floor, 255, 240, 160, 30, 80, 18);
+    }
+    // the light gathering on him as he rises: a spiral of it, then a pillar of it from above
+    if ((sec >= 14.0f) && (sec < 17.0f)) {
+        f32 a = (f32)sTurn.f * 0.9f;
+        f32 r = 70.0f * (1.0f - CLAMP((sec - 14.0f) / 1.6f, 0.0f, 1.0f)) + 15.0f;
+        for (s32 k = 0; k < 3; k++) {
+            Vec3f at = { chest.x + cosf(a + k * 2.094f) * r, chest.y - 30.0f + (f32)((sTurn.f * 4 + k * 20) % 90),
+                         chest.z + sinf(a + k * 2.094f) * r };
+            SparkleAt(play, &at, 255, 240, 170, 1100);
+        }
     }
     if (sTurn.changed && ((sTurn.f % 2) == 0)) {
         Sparkles(play, &chest, 1, 255, 240, 170);
+    }
+    if (sTurn.changed && (sec < 17.0f) && ((sTurn.f % 6) == 0)) {
+        LightRing(play, chest, 255, 240, 170, 8, 24, 10);
     }
 
     // The camera: round him, low, slowly
@@ -1367,13 +1642,251 @@ void DrawMedallions(PlayState* play, Player* hero) {
 
 // The screen: his Game Over going dark, cracking, the light breaking through; the white flashes; the white the tower
 // goes to, and the arena coming out of it
-static void FillRect(Gfx** gfx, s32 x0, s32 y0, s32 x1, s32 y1, u8 r, u8 g, u8 b, u8 a) {
-    if ((x1 <= x0) || (y1 <= y0) || (a == 0)) {
+// (drawn as flat triangles over the whole screen, widescreen included: an orthographic view of the screen in the
+// game's 320x240, widened to the window's shape)
+struct Crack {
+    f32 x0, y0, x1, y1, at;
+};
+struct Shard {
+    Vec2f p[3];
+    Vec2f c;     // its middle
+    Vec2f dir;   // away from where the light broke through
+    f32 spin;
+    f32 at;      // when it falls (chips earlier, the rest at the break)
+    bool chip;
+};
+static std::vector<Crack> sCracks;
+static std::vector<Shard> sShards;
+static s32 sCracksFor = -1;
+static f32 sCracksL = 0.0f, sCracksR = 0.0f;
+
+static f32 OverlayHalfWidth() {
+    return 120.0f * OTRGetAspectRatio();
+}
+
+static void BuildCracks(f32 L, f32 R) {
+    // A crack, jagged, out from where it starts, branching now and then; it appears bit by bit from "at"
+    struct Walker {
+        f32 x, y, a, at;
+        s32 steps;
+    };
+    std::vector<Walker> walk;
+    const f32 impact[3][3] = { { 160.0f, 118.0f, 0.0f }, { 118.0f, 92.0f, 0.8f }, { 205.0f, 152.0f, 1.5f } };
+    const s32 arms[3] = { 6, 5, 7 };
+
+    sCracks.clear();
+    sShards.clear();
+    for (s32 k = 0; k < 3; k++) {
+        for (s32 i = 0; i < arms[k]; i++) {
+            walk.push_back({ impact[k][0], impact[k][1],
+                             (f32)i * (2.0f * (f32)M_PI / (f32)arms[k]) + Rand_CenteredFloat(0.6f), impact[k][2], 60 });
+        }
+    }
+    for (size_t w = 0; w < walk.size(); w++) {
+        Walker c = walk[w];
+        for (s32 n = 0; n < c.steps; n++) {
+            f32 len = 12.0f + Rand_ZeroFloat(16.0f);
+            f32 nx = c.x + cosf(c.a) * len;
+            f32 ny = c.y + sinf(c.a) * len;
+
+            sCracks.push_back({ c.x, c.y, nx, ny, c.at });
+            c.x = nx;
+            c.y = ny;
+            c.at += 0.035f;
+            c.a += Rand_CenteredFloat(0.8f);
+            if ((c.x < L - 20.0f) || (c.x > R + 20.0f) || (c.y < -20.0f) || (c.y > 260.0f)) {
+                break;
+            }
+            if ((walk.size() < 90) && (Rand_ZeroOne() < 0.16f)) {
+                walk.push_back({ c.x, c.y, c.a + ((Rand_ZeroOne() < 0.5f) ? 0.8f : -0.8f), c.at,
+                                 6 + (s32)Rand_ZeroFloat(8.0f) });
+            }
+        }
+    }
+    // The pieces it breaks into: a jittered grid over the screen, two triangles a cell
+    const s32 cols = 10, rows = 7;
+    Vec2f pt[rows + 1][cols + 1];
+    for (s32 r = 0; r <= rows; r++) {
+        for (s32 c = 0; c <= cols; c++) {
+            bool edge = (r == 0) || (r == rows) || (c == 0) || (c == cols);
+            pt[r][c].x = L - 4.0f + (R - L + 8.0f) * (f32)c / cols + (edge ? 0.0f : Rand_CenteredFloat(18.0f));
+            pt[r][c].y = -4.0f + 248.0f * (f32)r / rows + (edge ? 0.0f : Rand_CenteredFloat(14.0f));
+        }
+    }
+    for (s32 r = 0; r < rows; r++) {
+        for (s32 c = 0; c < cols; c++) {
+            Vec2f q[2][3] = { { pt[r][c], pt[r][c + 1], pt[r + 1][c] }, { pt[r][c + 1], pt[r + 1][c + 1], pt[r + 1][c] } };
+            for (s32 t = 0; t < 2; t++) {
+                Shard s;
+                s.p[0] = q[t][0];
+                s.p[1] = q[t][1];
+                s.p[2] = q[t][2];
+                s.c.x = (q[t][0].x + q[t][1].x + q[t][2].x) / 3.0f;
+                s.c.y = (q[t][0].y + q[t][1].y + q[t][2].y) / 3.0f;
+                f32 dx = s.c.x - 160.0f, dy = s.c.y - 118.0f;
+                f32 l = MAX(sqrtf(SQ(dx) + SQ(dy)), 1.0f);
+                s.dir.x = dx / l;
+                s.dir.y = dy / l;
+                s.spin = Rand_CenteredFloat(9.0f);
+                s.at = 2.0f + l * 0.0012f; // (out from the middle)
+                s.chip = false;
+                sShards.push_back(s);
+            }
+        }
+    }
+    // Chips: small bits breaking off along the cracks before it all goes
+    for (s32 i = 0; i < 26; i++) {
+        const Crack& k = sCracks[(size_t)Rand_ZeroFloat((f32)sCracks.size() - 0.01f)];
+        f32 sz = 3.0f + Rand_ZeroFloat(5.0f);
+        Shard s;
+        s.c = { k.x1, k.y1 };
+        s.p[0] = { k.x1 - sz, k.y1 - sz * 0.6f };
+        s.p[1] = { k.x1 + sz, k.y1 - sz * 0.2f };
+        s.p[2] = { k.x1 + Rand_CenteredFloat(sz), k.y1 + sz };
+        s.dir = { Rand_CenteredFloat(0.6f), 1.0f };
+        s.spin = Rand_CenteredFloat(14.0f);
+        s.at = MAX(k.at, 0.0f) + 0.2f + Rand_ZeroFloat(0.4f);
+        s.chip = true;
+        sShards.push_back(s);
+    }
+    sCracksL = L;
+    sCracksR = R;
+}
+
+// Triangles, one colour each, through an orthographic view of the screen
+struct OverlayTris {
+    Gfx** gfx;
+    GraphicsContext* gfxCtx;
+
+    void Tri(Vec2f a, Vec2f b, Vec2f c, u8 r, u8 g, u8 bl, u8 al) {
+        if (al == 0) {
+            return;
+        }
+        Vtx* v = (Vtx*)Graph_Alloc(gfxCtx, sizeof(Vtx) * 3);
+        Vec2f p[3] = { a, b, c };
+        for (s32 i = 0; i < 3; i++) {
+            v[i].v.ob[0] = (s16)CLAMP(p[i].x * 4.0f, -32000.0f, 32000.0f);
+            v[i].v.ob[1] = (s16)CLAMP(p[i].y * 4.0f, -32000.0f, 32000.0f);
+            v[i].v.ob[2] = 0;
+            v[i].v.flag = 0;
+            v[i].v.tc[0] = v[i].v.tc[1] = 0;
+            v[i].v.cn[0] = r;
+            v[i].v.cn[1] = g;
+            v[i].v.cn[2] = bl;
+            v[i].v.cn[3] = al;
+        }
+        gSPVertex((*gfx)++, (uintptr_t)v, 3, 0);
+        gSP1Triangle((*gfx)++, 0, 1, 2, 0);
+    }
+    void Quad(Vec2f a, Vec2f b, Vec2f c, Vec2f d, u8 r, u8 g, u8 bl, u8 al) {
+        Tri(a, b, c, r, g, bl, al);
+        Tri(a, c, d, r, g, bl, al);
+    }
+    // a line, w wide
+    void Line(f32 x0, f32 y0, f32 x1, f32 y1, f32 w, u8 r, u8 g, u8 bl, u8 al) {
+        f32 dx = x1 - x0, dy = y1 - y0;
+        f32 l = sqrtf(SQ(dx) + SQ(dy));
+        if (l < 0.01f) {
+            return;
+        }
+        f32 nx = -dy / l * w * 0.5f, ny = dx / l * w * 0.5f;
+        Quad({ x0 + nx, y0 + ny }, { x1 + nx, y1 + ny }, { x1 - nx, y1 - ny }, { x0 - nx, y0 - ny }, r, g, bl, al);
+    }
+};
+
+static void OverlayBegin(Gfx** gfx, GraphicsContext* gfxCtx, f32 L, f32 R) {
+    Mtx* proj = (Mtx*)Graph_Alloc(gfxCtx, sizeof(Mtx));
+    Mtx* view = (Mtx*)Graph_Alloc(gfxCtx, sizeof(Mtx));
+
+    // (the vertices are in quarter pixels)
+    guOrtho(proj, L * 4.0f, R * 4.0f, (f32)SCREEN_HEIGHT * 4.0f, 0.0f, -10.0f, 10.0f, 1.0f);
+    guMtxIdent(view);
+    gDPPipeSync((*gfx)++);
+    gDPSetCycleType((*gfx)++, G_CYC_1CYCLE);
+    gDPSetRenderMode((*gfx)++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
+    gDPSetCombineMode((*gfx)++, G_CC_SHADE, G_CC_SHADE);
+    gSPTexture((*gfx)++, 0, 0, 0, G_TX_RENDERTILE, G_OFF);
+    gSPClearGeometryMode((*gfx)++, G_ZBUFFER | G_LIGHTING | G_CULL_BOTH | G_FOG | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR);
+    gSPSetGeometryMode((*gfx)++, G_SHADE | G_SHADING_SMOOTH);
+    gSPMatrix((*gfx)++, proj, G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
+    gSPMatrix((*gfx)++, view, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+}
+
+static void OverlayEnd(Gfx** gfx, PlayState* play) {
+    // (the game's own view back for whatever draws after)
+    gDPPipeSync((*gfx)++);
+    gSPMatrix((*gfx)++, play->view.projectionPtr, G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
+    gSPMatrix((*gfx)++, play->view.viewingPtr, G_MTX_PROJECTION | G_MTX_MUL | G_MTX_NOPUSH);
+}
+
+// The game's own Game Over page (the pause screen's square stone page with "Game Over" at its head: its fifteen
+// tiles, flat), and the big shimmering "GAME OVER" letters before it
+static void DrawGameOverPage(Gfx** gfx, PlayState* play, f32 alpha) {
+    static const char* sPage[15] = { gPauseSave00Tex,     gPauseSave01Tex, gPauseSave02Tex, gPauseSave03Tex, gPauseSave04Tex,
+                               gPauseGameOver10Tex, gPauseSave11Tex, gPauseSave12Tex, gPauseSave13Tex, gPauseSave14Tex,
+                               gPauseSave20Tex,     gPauseSave21Tex, gPauseSave22Tex, gPauseSave23Tex, gPauseSave24Tex };
+    u8 a = (u8)(CLAMP(alpha, 0.0f, 1.0f) * 255.0f);
+
+    if (a == 0) {
         return;
     }
     gDPPipeSync((*gfx)++);
-    gDPSetPrimColor((*gfx)++, 0, 0, r, g, b, a);
-    gDPFillRectangle((*gfx)++, x0, y0, x1, y1);
+    gDPSetCycleType((*gfx)++, G_CYC_1CYCLE);
+    gDPSetRenderMode((*gfx)++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
+    gDPSetCombineMode((*gfx)++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
+    gDPSetPrimColor((*gfx)++, 0, 0, 255, 255, 255, a);
+    for (s32 c = 0; c < 3; c++) {
+        for (s32 r = 0; r < 5; r++) {
+            s32 x = 40 + c * 80, y = 40 + r * 32;
+            gDPLoadTextureBlock((*gfx)++, sPage[c * 5 + r], G_IM_FMT_IA, G_IM_SIZ_8b, 80, 32, 0,
+                                G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK,
+                                G_TX_NOLOD, G_TX_NOLOD);
+            gSPTextureRectangle((*gfx)++, x << 2, y << 2, (x + 80) << 2, (y + 32) << 2, G_TX_RENDERTILE, 0, 0,
+                                1 << 10, 1 << 10);
+        }
+    }
+}
+
+static void DrawGameOverText(Gfx** gfx, PlayState* play, f32 alpha, s32 shake) {
+    u8 a = (u8)(CLAMP(alpha, 0.0f, 1.0f) * 255.0f);
+    s32 tx = 64 + shake, ty = 98;
+
+    if (a == 0) {
+        return;
+    }
+    gDPPipeSync((*gfx)++);
+    gDPSetCycleType((*gfx)++, G_CYC_2CYCLE);
+    gDPSetRenderMode((*gfx)++, G_RM_PASS, G_RM_XLU_SURF2);
+    gDPSetCombineLERP((*gfx)++, TEXEL1, TEXEL0, PRIM_LOD_FRAC, TEXEL0, 0, 0, 0, TEXEL0, PRIMITIVE, ENVIRONMENT, COMBINED,
+                      ENVIRONMENT, COMBINED, 0, PRIMITIVE, 0);
+    gDPSetPrimColor((*gfx)++, 0, 80, 0, 0, 0, a);
+    gDPSetEnvColor((*gfx)++, 255, 0, 0, 255);
+    gDPLoadMultiBlock((*gfx)++, gGameOverP1Tex, 0, 0, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0, G_TX_WRAP | G_TX_NOMIRROR,
+                      G_TX_WRAP | G_TX_NOMIRROR, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+    gDPLoadMultiBlock((*gfx)++, gGameOverMaskTex, 256, 1, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0, G_TX_WRAP | G_TX_NOMIRROR,
+                      G_TX_WRAP | G_TX_NOMIRROR, G_TX_NOMASK, 5, G_TX_NOLOD, G_TX_NOLOD);
+    gDPSetTileSize((*gfx)++, 1, 0, (u16)(-sTurn.shimmer) & 0x7F, 252, ((u16)(-sTurn.shimmer) & 0x7F) + 0x7C);
+    gSPTextureRectangle((*gfx)++, tx << 2, ty << 2, (tx + 64) << 2, (ty + 32) << 2, G_TX_RENDERTILE, 0, 0, 1 << 10,
+                        1 << 10);
+    gDPLoadMultiBlock((*gfx)++, gGameOverP2Tex, 0, 0, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0, G_TX_NOMIRROR | G_TX_CLAMP,
+                      G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+    gSPTextureRectangle((*gfx)++, (tx + 64) << 2, ty << 2, (tx + 128) << 2, (ty + 32) << 2, G_TX_RENDERTILE, 0, 0,
+                        1 << 10, 1 << 10);
+    gDPLoadMultiBlock((*gfx)++, gGameOverP3Tex, 0, 0, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0, G_TX_NOMIRROR | G_TX_CLAMP,
+                      G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+    gSPTextureRectangle((*gfx)++, (tx + 128) << 2, ty << 2, (tx + 192) << 2, (ty + 32) << 2, G_TX_RENDERTILE, 0, 0,
+                        1 << 10, 1 << 10);
+}
+
+static Vec2f ShardPoint(const Shard& s, s32 i, f32 u) {
+    // turned about its middle, flung out and falling
+    f32 ang = s.spin * u * 0.4f;
+    f32 dx = s.p[i].x - s.c.x, dy = s.p[i].y - s.c.y;
+    f32 k = MAX(1.0f - u * 0.35f, 0.2f);
+    f32 ox = s.dir.x * (s.chip ? 10.0f : 70.0f) * u;
+    f32 oy = s.dir.y * (s.chip ? 10.0f : 70.0f) * u + 260.0f * u * u;
+
+    return { s.c.x + ox + (dx * cosf(ang) - dy * sinf(ang)) * k, s.c.y + oy + (dx * sinf(ang) + dy * cosf(ang)) * k };
 }
 
 static void DrawTurnOverlay() {
@@ -1384,16 +1897,23 @@ static void DrawTurnOverlay() {
     }
     f32 sec = sTurn.sec;
     bool tower = play->sceneNum == SCENE_GANONDORF_BOSS;
-    s32 L = OTRGetRectDimensionFromLeftEdge(0.0f);
-    s32 R = OTRGetRectDimensionFromRightEdge((f32)SCREEN_WIDTH);
-    f32 black = !tower ? 0.0f : (sec < 0.0f) ? Smooth((sec + 2.5f) / 1.5f) : (sec < 2.6f) ? 1.0f : 0.0f;
-    f32 text = !tower ? 0.0f : (sec < 0.0f) ? Smooth((sec + 1.5f) / 1.0f) : Smooth(1.0f - sec / 2.2f);
-    // the crack's half width (pixels): a hairline that splits, then bursts open
-    f32 crack = (sec < 0.0f) ? 0.0f : (sec < 2.0f) ? 1.0f + sec * 6.0f : 13.0f + (sec - 2.0f) * 420.0f;
+    f32 half = OverlayHalfWidth();
+    f32 L = 160.0f - half, R = 160.0f + half;
+    f32 black = !tower ? 0.0f : (sec < 0.0f) ? Smooth((sec + 2.5f) / 1.2f) : 1.0f;
+    // the big letters first, then the page (as when Link falls)
+    f32 text = !tower ? 0.0f : (sec < -1.0f) ? Smooth((sec + 2.1f) / 0.6f) : Smooth(1.0f - (sec + 1.0f) / 0.5f);
+    f32 page = !tower ? 0.0f : (sec < 2.0f) ? Smooth((sec + 1.0f) / 0.7f) : 0.0f;
     f32 white = 0.0f;
+    s32 shake = ((sec >= 0.0f) && (sec < 2.0f)) ? (s32)Rand_CenteredFloat(2.0f + sec * 2.0f) : 0;
 
     if (tower) {
-        if ((sec >= 2.6f) && (sec < 3.4f)) {
+        if (sCracksFor != sTurn.gen) {
+            sCracksFor = sTurn.gen;
+            BuildCracks(L, R);
+        }
+        if ((sec >= 2.0f) && (sec < 2.6f)) {
+            white = 1.0f; // (the light behind it all, as it breaks)
+        } else if ((sec >= 2.6f) && (sec < 3.4f)) {
             white = 1.0f - Smooth((sec - 2.6f) / 0.8f);
         }
         if (sec >= 18.5f) {
@@ -1405,68 +1925,249 @@ static void DrawTurnOverlay() {
     white = MAX(white, (f32)sTurn.flash / 14.0f * 0.8f);
 
     OPEN_DISPS(play->state.gfxCtx);
-    if (black > 0.0f) {
-        u8 a = (u8)(black * 255.0f);
-        s32 shake = ((sec >= 0.0f) && (sec < 2.6f)) ? (s32)Rand_CenteredFloat(4.0f) : 0;
+    OverlayTris o = { &OVERLAY_DISP, play->state.gfxCtx };
 
-        OVERLAY_DISP = Gfx_SetupDL_57(OVERLAY_DISP);
-        gDPSetAlphaDither(OVERLAY_DISP++, G_AD_DISABLE);
-        gDPSetColorDither(OVERLAY_DISP++, G_CD_DISABLE);
-        for (s32 y = 0; y < SCREEN_HEIGHT; y += 4) {
-            // (a jagged line down the screen, the same each frame)
-            f32 cx = 160.0f + 22.0f * sinf((f32)y * 0.031f) + 9.0f * sinf((f32)y * 0.17f + 1.3f) + (((y / 12) % 2) ? 5.0f : -5.0f) +
-                     (f32)shake;
-            s32 x0 = (s32)(cx - crack), x1 = (s32)(cx + crack);
-            FillRect(&OVERLAY_DISP, L, y, MAX(x0, L), y + 4, 0, 0, 0, a);
-            FillRect(&OVERLAY_DISP, MIN(x1, R), y, R, y + 4, 0, 0, 0, a);
-        }
-        // "GAME OVER", as the game draws it (its own letters, shimmering)
-        if (text > 0.0f) {
-            s32 tx = 64 + shake, ty = 98;
-
-            Gfx_SetupDL_39Overlay(play->state.gfxCtx);
-            gDPSetCycleType(OVERLAY_DISP++, G_CYC_2CYCLE);
-            gDPSetRenderMode(OVERLAY_DISP++, G_RM_PASS, G_RM_XLU_SURF2);
-            gDPSetCombineLERP(OVERLAY_DISP++, TEXEL1, TEXEL0, PRIM_LOD_FRAC, TEXEL0, 0, 0, 0, TEXEL0, PRIMITIVE,
-                              ENVIRONMENT, COMBINED, ENVIRONMENT, COMBINED, 0, PRIMITIVE, 0);
-            gDPSetPrimColor(OVERLAY_DISP++, 0, 80, 0, 0, 0, (u8)(text * 255.0f));
-            gDPSetEnvColor(OVERLAY_DISP++, 255, 0, 0, 255);
-            gDPLoadMultiBlock(OVERLAY_DISP++, gGameOverP1Tex, 0, 0, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0,
-                              G_TX_WRAP | G_TX_NOMIRROR, G_TX_WRAP | G_TX_NOMIRROR, G_TX_NOMASK, G_TX_NOMASK,
-                              G_TX_NOLOD, G_TX_NOLOD);
-            gDPLoadMultiBlock(OVERLAY_DISP++, gGameOverMaskTex, 256, 1, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0,
-                              G_TX_WRAP | G_TX_NOMIRROR, G_TX_WRAP | G_TX_NOMIRROR, G_TX_NOMASK, 5, G_TX_NOLOD,
-                              G_TX_NOLOD);
-            gDPSetTileSize(OVERLAY_DISP++, 1, 0, (u16)(-sTurn.shimmer) & 0x7F, 252, ((u16)(-sTurn.shimmer) & 0x7F) + 0x7C);
-            gSPTextureRectangle(OVERLAY_DISP++, tx << 2, ty << 2, (tx + 64) << 2, (ty + 32) << 2, G_TX_RENDERTILE, 0,
-                                0, 1 << 10, 1 << 10);
-            gDPLoadMultiBlock(OVERLAY_DISP++, gGameOverP2Tex, 0, 0, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0,
-                              G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK,
-                              G_TX_NOLOD, G_TX_NOLOD);
-            gSPTextureRectangle(OVERLAY_DISP++, (tx + 64) << 2, ty << 2, (tx + 128) << 2, (ty + 32) << 2,
-                                G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
-            gDPLoadMultiBlock(OVERLAY_DISP++, gGameOverP3Tex, 0, 0, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0,
-                              G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK,
-                              G_TX_NOLOD, G_TX_NOLOD);
-            gSPTextureRectangle(OVERLAY_DISP++, (tx + 128) << 2, ty << 2, (tx + 192) << 2, (ty + 32) << 2,
-                                G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
-        }
-        // The light, through the crack (over the letters: it splits them)
+    if (tower && (black > 0.0f) && (sec < 2.0f)) {
+        // His Game Over: black, the big letters, the page; the cracks spreading over it, light in them; chips falling
+        // out of it, the light behind
+        OverlayBegin(&OVERLAY_DISP, play->state.gfxCtx, L, R);
+        o.Quad({ L - 2.0f, -2.0f }, { R + 2.0f, -2.0f }, { R + 2.0f, 242.0f }, { L - 2.0f, 242.0f }, 0, 0, 0,
+               (u8)(black * 255.0f));
+        OverlayEnd(&OVERLAY_DISP, play);
+        DrawGameOverText(&OVERLAY_DISP, play, text, shake);
+        DrawGameOverPage(&OVERLAY_DISP, play, page);
         if (sec >= 0.0f) {
-            OVERLAY_DISP = Gfx_SetupDL_57(OVERLAY_DISP);
-            for (s32 y = 0; y < SCREEN_HEIGHT; y += 4) {
-                f32 cx = 160.0f + 22.0f * sinf((f32)y * 0.031f) + 9.0f * sinf((f32)y * 0.17f + 1.3f) +
-                         (((y / 12) % 2) ? 5.0f : -5.0f) + (f32)shake;
-                FillRect(&OVERLAY_DISP, MAX((s32)(cx - crack), L), y, MIN((s32)(cx + crack), R), y + 4, 255, 255, 235,
-                         a);
+            OverlayBegin(&OVERLAY_DISP, play->state.gfxCtx, L, R);
+            for (const Shard& s : sShards) {
+                if (!s.chip || (sec < s.at)) {
+                    continue;
+                }
+                f32 u = sec - s.at;
+                o.Tri(s.p[0], s.p[1], s.p[2], 255, 250, 225, 255); // (the hole: light through it)
+                o.Tri(ShardPoint(s, 0, u), ShardPoint(s, 1, u), ShardPoint(s, 2, u), 10, 8, 8,
+                      (u8)(CLAMP(1.0f - u / 1.2f, 0.0f, 1.0f) * 255.0f));
             }
+            for (const Crack& k : sCracks) {
+                if (sec < k.at) {
+                    continue;
+                }
+                f32 grow = CLAMP((sec - k.at) / 0.035f, 0.0f, 1.0f);
+                f32 x1 = k.x0 + (k.x1 - k.x0) * grow, y1 = k.y0 + (k.y1 - k.y0) * grow;
+                f32 age = sec - k.at;
+                f32 w = 1.2f + MIN(age, 1.5f) * 1.2f;
+
+                o.Line(k.x0 + (f32)shake, k.y0, x1 + (f32)shake, y1, w * 3.0f, 255, 210, 90, 70); // (its glow)
+                o.Line(k.x0 + (f32)shake, k.y0, x1 + (f32)shake, y1, w, 255, 255, 235, 255);
+            }
+            OverlayEnd(&OVERLAY_DISP, play);
         }
     }
     if (white > 0.0f) {
-        OVERLAY_DISP = Gfx_SetupDL_57(OVERLAY_DISP);
-        FillRect(&OVERLAY_DISP, L, 0, R, SCREEN_HEIGHT, 255, 255, 255, (u8)(MIN(white, 1.0f) * 255.0f));
+        OverlayBegin(&OVERLAY_DISP, play->state.gfxCtx, L, R);
+        o.Quad({ L - 2.0f, -2.0f }, { R + 2.0f, -2.0f }, { R + 2.0f, 242.0f }, { L - 2.0f, 242.0f }, 255, 255, 255,
+               (u8)(MIN(white, 1.0f) * 255.0f));
+        OverlayEnd(&OVERLAY_DISP, play);
+    }
+    if (tower && (sec >= 2.0f) && (sec < 3.6f)) {
+        // It breaks: the dark in pieces, flung out from the middle and falling away in front of the light
+        OverlayBegin(&OVERLAY_DISP, play->state.gfxCtx, L, R);
+        for (const Shard& s : sShards) {
+            if (s.chip) {
+                continue;
+            }
+            f32 u = MAX(sec - s.at, 0.0f);
+            u8 a = (u8)(CLAMP(1.0f - u / 1.3f, 0.0f, 1.0f) * 255.0f);
+            Vec2f p0 = ShardPoint(s, 0, u), p1 = ShardPoint(s, 1, u), p2 = ShardPoint(s, 2, u);
+
+            o.Tri(p0, p1, p2, 12, 10, 10, a);
+            // (its broken edges catch the light)
+            o.Line(p0.x, p0.y, p1.x, p1.y, 1.0f, 255, 230, 150, (u8)(a / 2));
+            o.Line(p1.x, p1.y, p2.x, p2.y, 1.0f, 255, 230, 150, (u8)(a / 2));
+            o.Line(p2.x, p2.y, p0.x, p0.y, 1.0f, 255, 230, 150, (u8)(a / 2));
+        }
+        OverlayEnd(&OVERLAY_DISP, play);
     }
     CLOSE_DISPS(play->state.gfxCtx);
+}
+
+
+// ---- The Legendary Hero: his cape of Light, his float, his speed, his sword's light ----
+static Vec3f sHeroShoulderL, sHeroShoulderR, sHeroBladeBase, sHeroBladeTip;
+static u8 sHeroLimbs = 0;        // drawn this frame: 1 his left shoulder, 2 his right, 4 his blade in hand
+static Actor* sHeroActor = nullptr;
+static u32 sHeroSeen = 0;        // the last frame he was updated
+
+// His limbs as he's drawn (Player_PostLimbDrawGameplay, through LinkGanonCape_RecordLimb)
+extern "C" void GdfHero_CapeLimb(PlayState* play, Player* hero, int limbIndex) {
+    static Vec3f zero = { 0.0f, 0.0f, 0.0f };
+
+    if (!GdfHero_Is(&hero->actor)) {
+        return;
+    }
+    if (limbIndex == PLAYER_LIMB_L_SHOULDER) {
+        Matrix_MultVec3f(&zero, &sHeroShoulderL);
+        sHeroLimbs |= 1;
+    } else if (limbIndex == PLAYER_LIMB_R_SHOULDER) {
+        Matrix_MultVec3f(&zero, &sHeroShoulderR);
+        sHeroLimbs |= 2;
+    } else if ((limbIndex == PLAYER_LIMB_L_HAND) && ((hero->leftHandType == PLAYER_MODELTYPE_LH_SWORD) ||
+                                                     (hero->leftHandType == PLAYER_MODELTYPE_LH_SWORD_2))) {
+        // (the blade, from its hilt to its tip, as the game measures it for the sword's trail)
+        Vec3f base = { 1200.0f, 400.0f, 0.0f };
+        Vec3f tip = { 4800.0f, 400.0f, 0.0f };
+
+        Matrix_MultVec3f(&base, &sHeroBladeBase);
+        Matrix_MultVec3f(&tip, &sHeroBladeTip);
+        sHeroLimbs |= 4;
+    }
+}
+
+// The cape is his while he's the Legendary Hero, and here
+extern "C" s32 GdfHero_CapeKept(EnGanonMant* cape, PlayState* play) {
+    return sLightHero && (cape->actor.parent != nullptr) && (cape->actor.parent == sHeroActor) &&
+           ((u32)(play->gameplayFrames - sHeroSeen) <= 2);
+}
+
+// Hung from his shoulders as they're drawn this frame (as Link's own cape is, LinkGanonCape.cpp), long and light
+extern "C" s32 GdfHero_CapePrepare(EnGanonMant* cape, PlayState* play) {
+    Player* hero = (Player*)cape->actor.parent;
+    u8 recorded = sHeroLimbs;
+    f32 jointLength = GdfTune("hero.cape_length", 5.2f);
+    f32 width = GdfTune("hero.cape_width", 1.3f);
+    f32 backOffset = GdfTune("hero.cape_back", 2.0f);
+    f32 s = jointLength / 9.5f;
+
+    sHeroLimbs &= ~3;
+    if (((recorded & 3) != 3) || (hero == nullptr)) {
+        return false;
+    }
+    Vec3f right = sHeroShoulderR;
+    Vec3f left = sHeroShoulderL;
+    f32 dx = left.x - right.x;
+    f32 dz = left.z - right.z;
+    f32 faceX = Math_SinS(hero->actor.shape.rot.y);
+    f32 faceZ = Math_CosS(hero->actor.shape.rot.y);
+
+    if ((-dz * faceX) + (dx * faceZ) < 0.0f) {
+        Vec3f tmp = right;
+        right = left;
+        left = tmp;
+        dx = -dx;
+        dz = -dz;
+    }
+    Vec3f mid = { (right.x + left.x) * 0.5f, (right.y + left.y) * 0.5f, (right.z + left.z) * 0.5f };
+    right.x = mid.x + (right.x - mid.x) * width;
+    right.y = mid.y + (right.y - mid.y) * width;
+    right.z = mid.z + (right.z - mid.z) * width;
+    left.x = mid.x + (left.x - mid.x) * width;
+    left.y = mid.y + (left.y - mid.y) * width;
+    left.z = mid.z + (left.z - mid.z) * width;
+    f32 len = sqrtf(SQ(dx) + SQ(dz));
+    if (len > 0.001f) {
+        right.x += dz / len * backOffset;
+        right.z += -dx / len * backOffset;
+        left.x += dz / len * backOffset;
+        left.z += -dx / len * backOffset;
+    }
+    if (!cape->needsReset && (SQ(mid.x - cape->anchor.x) + SQ(mid.y - cape->anchor.y) + SQ(mid.z - cape->anchor.z) >
+                              SQ(250.0f))) {
+        cape->needsReset = true; // (he flashed somewhere: Astra, a rescue)
+    }
+    cape->rightShoulderPos = right;
+    cape->leftShoulderPos = left;
+    cape->jointLength = jointLength;
+    cape->gravity = GdfTune("hero.cape_gravity", -2.2f) * s;
+    cape->backPush = -3.0f * s;
+    cape->backSwayMagnitude = 0.35f * s;
+    cape->sideSwayMagnitude = -3.0f * s;
+    cape->minDist = 20.0f * s;
+    cape->velocityClamp = 6.0f * s;
+    cape->minY = (hero->actor.floorHeight > BGCHECK_Y_MIN + 1.0f) ? hero->actor.floorHeight + 0.5f : BGCHECK_Y_MIN;
+    cape->actor.world.pos = hero->actor.world.pos;
+    cape->actor.world.pos.y += hero->actor.shape.yOffset * hero->actor.scale.y; // (where he floats)
+    return true;
+}
+
+static void GdfHero_KeepCape(Player* hero, PlayState* play) {
+    for (Actor* a = play->actorCtx.actorLists[ACTORCAT_CHEST].head; a != nullptr; a = a->next) {
+        if ((a->id == ACTOR_EN_GANON_MANT) && (a->params == HERO_LIGHT_CAPE_PARAMS) && (a->update != nullptr)) {
+            return;
+        }
+    }
+    if (!sLightHero || !Tune("hero.cape", 1.0f, 0, 1)) {
+        return;
+    }
+    Actor* cape = Actor_Spawn(&play->actorCtx, play, ACTOR_EN_GANON_MANT, hero->actor.world.pos.x,
+                              hero->actor.world.pos.y, hero->actor.world.pos.z, 0, 0, 0, HERO_LIGHT_CAPE_PARAMS);
+    if (cape != nullptr) {
+        cape->parent = &hero->actor;
+        cape->room = -1;
+        // (drawn after him: his shoulders are where he's just been drawn)
+        Actor_ChangeCategory(play, &play->actorCtx, cape, ACTORCAT_CHEST);
+    }
+}
+
+extern "C" void GdfHero_AfterUpdate(Player* hero, PlayState* play) {
+    sHeroActor = &hero->actor;
+    sHeroSeen = play->gameplayFrames;
+    // (down and beaten, he's nothing; risen as the Legendary Hero in the turn, his cape and sword are already his)
+    bool fighting = sH.fallenT == 0;
+    if (!sLightHero || (!fighting && !sTurn.changed)) {
+        hero->actor.shape.yOffset = 0.0f;
+        return;
+    }
+    GdfHero_KeepCape(hero, play);
+    if (!fighting) {
+        hero->actor.shape.yOffset = 0.0f;
+    }
+
+    // He floats: borrowed from Ganondorf, a hand's breadth over the floor with a slow bob (drawn so; his feet's
+    // hitbox stays where it was)
+    {
+        f32 hover = GdfTune("hero.phase2_hover", 30.0f) +
+                    GdfTune("hero.phase2_bob", 6.0f) * sinf((f32)play->gameplayFrames * 0.12f);
+        f32 target = (sTurn.on || !fighting || !Tune("hero.phase2_float", 1.0f, 0, 1)) ? 0.0f : hover / hero->actor.scale.y;
+        Math_ApproachF(&hero->actor.shape.yOffset, target, 0.3f, 400.0f);
+    }
+
+    // His speed: everything he covers on foot, more of it
+    if (fighting && (sH.act == HA_NONE) && (hero->actor.bgCheckFlags & BGCHECKFLAG_GROUND) &&
+        (hero->actor.speedXZ > 1.0f) && !sTurn.on) {
+        bool desperate = hero->actor.colChkInfo.health * 4 <= sH.maxHealth;
+        f32 mul = GdfTune("hero.phase2_speed", 1.8f) + (desperate ? GdfTune("hero.phase2_desperate_speed", 0.4f) : 0.0f);
+        f32 extra = hero->actor.speedXZ * (mul - 1.0f);
+        Vec3f to = hero->actor.world.pos;
+
+        to.x += Math_SinS(hero->actor.world.rot.y) * extra;
+        to.z += Math_CosS(hero->actor.world.rot.y) * extra;
+        to = ClampToRoom(play, hero->actor.world.pos, to);
+        if (FloorAt(play, to, hero->actor.world.pos.y)) {
+            hero->actor.world.pos.x = to.x;
+            hero->actor.world.pos.z = to.z;
+        }
+        if ((hero->actor.speedXZ * mul > 12.0f) && ((play->gameplayFrames % 2) == 0)) {
+            Vec3f at = hero->actor.world.pos;
+            at.y += hero->actor.shape.yOffset * hero->actor.scale.y;
+            Sparkles(play, &at, 1, 255, 240, 170); // (a streak of light behind him)
+        }
+    }
+
+    // The Master Sword, alight: its trail in gold and white, and light running up the blade
+    EffectBlure* blure = (EffectBlure*)Effect_GetByIndex(hero->meleeWeaponEffectIndex);
+    if (blure != nullptr) {
+        blure->p1StartColor = { 255, 255, 235, 255 };
+        blure->p2StartColor = { 255, 235, 140, 255 };
+        blure->p1EndColor = { 255, 225, 90, 0 };
+        blure->p2EndColor = { 255, 200, 60, 0 };
+    }
+    if ((sHeroLimbs & 4) && ((play->gameplayFrames % (u32)Tune("hero.sword_glow_every", 2.0f, 1, 30)) == 0)) {
+        f32 u = Rand_ZeroOne();
+        Vec3f at = { sHeroBladeBase.x + (sHeroBladeTip.x - sHeroBladeBase.x) * u,
+                     sHeroBladeBase.y + (sHeroBladeTip.y - sHeroBladeBase.y) * u,
+                     sHeroBladeBase.z + (sHeroBladeTip.z - sHeroBladeBase.z) * u };
+        SparkleAt(play, &at, 255, 235, 150, 700);
+    }
+    sHeroLimbs &= ~4;
 }
 
 // The Legendary Hero's white tunic, set as the game sets a tunic's colour
@@ -1801,6 +2502,9 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     if ((sH.specialCd > 0) && (sH.act == HA_NONE)) {
         sH.specialCd--;
     }
+    if (sH.bindT > 0) {
+        sH.bindT--;
+    }
     LightArrowsReach(play);
     if (sH.nayru > 0) {
         sH.nayru--;
@@ -1873,8 +2577,46 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
         // thrust when he stands on the floor
         if ((sH.specialCd == 0) && (sH.stunT == 0) && (sH.shockT == 0) && Tune("hero.specials", 1.0f, 0, 1)) {
             u8 art = HA_NONE;
+            f32 p2 = GdfTune("hero.phase2_special_chance", 0.05f) *
+                     ((hp * 4 <= sH.maxHealth) ? GdfTune("hero.phase2_desperate_rate", 1.5f) : 1.0f);
 
-            if (GanondorfAloft()) {
+            if (sLightHero && (Rand_ZeroOne() < p2)) {
+                // The Legendary Hero: any of his arts, the ones that bring Ganondorf down the likeliest while he's up
+                u8 pick[8];
+                s32 n = 0;
+                bool aloft = GanondorfAloft();
+                bool floorThere = FloorAt(play, GET_PLAYER(play)->actor.world.pos, hero->actor.world.pos.y);
+
+                if (Tune("hero.astra", 1.0f, 0, 1) && (d < 800.0f)) {
+                    pick[n++] = HA_ASTRA;
+                    if (aloft) {
+                        pick[n++] = HA_ASTRA;
+                    }
+                }
+                if (Tune("hero.aether", 1.0f, 0, 1) && floorThere && (d < 700.0f)) {
+                    pick[n++] = HA_AETHER;
+                    if (aloft) {
+                        pick[n++] = HA_AETHER;
+                    }
+                }
+                if (Tune("hero.bind", 1.0f, 0, 1) && (sH.bindT == 0) && aloft) {
+                    pick[n++] = HA_BIND;
+                }
+                if (aloft && (d > 200.0f) && (d < GdfTune("hero.hook_range", 900.0f)) && floorThere) {
+                    pick[n++] = HA_HOOK;
+                }
+                if (!aloft && (d > 150.0f) && (d < 450.0f)) {
+                    pick[n++] = HA_RUSH;
+                }
+                if (d > 220.0f) {
+                    pick[n++] = HA_BEAM;
+                }
+                if (n > 0) {
+                    art = pick[(s32)Rand_ZeroFloat((f32)n - 0.01f)];
+                }
+            } else if (sLightHero) {
+                // (not this frame)
+            } else if (GanondorfAloft()) {
                 if ((d > 200.0f) && (d < GdfTune("hero.hook_range", 900.0f)) &&
                     FloorAt(play, GET_PLAYER(play)->actor.world.pos, hero->actor.world.pos.y) &&
                     (Rand_ZeroOne() < GdfTune("hero.hook_chance", 0.006f))) {
@@ -2070,7 +2812,59 @@ extern "C" s32 GdfHero_Fallen(Player* hero, PlayState* play) {
 }
 
 // The beam of light, and the Longshot's chain and tip
+// A beam of light from one point to another (Koume's beam, in a colour)
+static void DrawLightBeam(PlayState* play, Vec3f* from, Vec3f to, f32 width, u8 r, u8 g, u8 b, u8 a, f32 roll) {
+    f32 dx = to.x - from->x, dy = to.y - from->y, dz = to.z - from->z;
+    f32 dist = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
+
+    if ((dist < 1.0f) || (a == 0)) {
+        return;
+    }
+    OPEN_DISPS(play->state.gfxCtx);
+    FrameInterpolation_RecordOpenChild(from, 0);
+    Gfx_SetupDL_25Xlu(play->state.gfxCtx);
+    gSPSegment(POLY_XLU_DISP++, 0xC,
+               (uintptr_t)Gfx_TexScrollEx(play->state.gfxCtx, 0, (u8)(play->gameplayFrames * -0xF), 0x20, 0x40, 0,
+                                          -0xF));
+    gDPSetPrimColor(POLY_XLU_DISP++, 0, 0, 255, 255, 235, a);
+    gDPSetEnvColor(POLY_XLU_DISP++, r, g, b, 128);
+    Matrix_Translate(from->x, from->y, from->z, MTXMODE_NEW);
+    Matrix_RotateY(Math_FAtan2F(dx, dz), MTXMODE_APPLY);
+    Matrix_RotateX(Math_FAtan2F(-dy, sqrtf(SQ(dx) + SQ(dz))), MTXMODE_APPLY);
+    Matrix_RotateZ(roll, MTXMODE_APPLY);
+    Matrix_Scale(width, width, (dist * 0.01f * 98.0f) / 20000.0f, MTXMODE_APPLY);
+    gSPMatrix(POLY_XLU_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_LOAD | G_MTX_MODELVIEW | G_MTX_NOPUSH);
+    gSPDisplayList(POLY_XLU_DISP++, (Gfx*)gTwinrovaBeamDL);
+    FrameInterpolation_RecordCloseChild();
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
 static void GdfHero_DrawArts(Player* hero, PlayState* play) {
+    // The turn: a pillar of light down onto him as he changes
+    if (sTurn.on && (play->sceneNum == SCENE_GANONDORF_BOSS) && (sTurn.sec >= 14.6f) && (sTurn.sec < 17.6f)) {
+        static Vec3f sTop;
+        f32 k = (sTurn.sec < 15.6f) ? Smooth((sTurn.sec - 14.6f) / 1.0f) : 1.0f - Smooth((sTurn.sec - 16.4f) / 1.2f);
+        Vec3f foot = hero->actor.world.pos;
+
+        sTop = foot;
+        sTop.y += 1500.0f;
+        foot.y = sTurn.floorY - 10.0f;
+        DrawLightBeam(play, &sTop, foot, GdfTune("hero.phase2_pillar_width", 0.06f) * (0.4f + 0.6f * k), 255, 220, 90,
+                      (u8)(k * 255.0f), (f32)play->gameplayFrames * 0.2f);
+    }
+    // The Sages' bind: six beams in their colours, from all round and above, down onto Ganondorf
+    if (sH.bindT > 0) {
+        static Vec3f sFrom[6];
+        Vec3f at = GanonChest(play);
+        f32 k = MIN((f32)sH.bindT / 10.0f, 1.0f);
+
+        for (s32 i = 0; i < 6; i++) {
+            f32 a = (f32)i * (2.0f * (f32)M_PI / 6.0f) + (f32)play->gameplayFrames * 0.03f;
+            sFrom[i] = { at.x + sinf(a) * 260.0f, at.y + 320.0f, at.z + cosf(a) * 260.0f };
+            DrawLightBeam(play, &sFrom[i], at, 0.012f, sMedalColor[i].r, sMedalColor[i].g, sMedalColor[i].b,
+                          (u8)(k * 230.0f), (f32)play->gameplayFrames * 0.3f);
+        }
+    }
     if (!sH.beamOn && !sH.hookOut) {
         return;
     }

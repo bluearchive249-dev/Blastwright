@@ -24,6 +24,9 @@ struct EnGanonMant;
 #define PLAYER_GANONDORF_CAPELET_PARAMS 0x4748
 #define PLAYER_GANONDORF_CAPELET2_PARAMS 0x4749
 #define PLAYER_GANONDORF_CAPELET3_PARAMS 0x474A
+// SoH: the Legendary Hero's cape of Light ("Play as Ganondorf", the Hero's phase 2): hung from his shoulders as Link's
+// is (GanondorfHeroLink.cpp gives its shoulders), its own vertices, drawn as light
+#define HERO_LIGHT_CAPE_PARAMS 0x4C4C
 #define GANON_MANT_MAX_LINKED 2
 
 // SoH: a part of his body the cloth can't pass through: a capsule from a to b, of radius r (world units)
@@ -69,6 +72,7 @@ typedef struct EnGanonMant {
     f32 velocityClamp; // per-axis velocity clamp override, 0 = vanilla (5.0)
     Vec3f anchor;      // origin the vertex buffer is stored relative to (Link mode only)
     u8 ownVertices;    // SoH: uses its own vertex buffers instead of the shared gMant1Vtx/gMant2Vtx
+    u8 isHeroCape;     // SoH: the Legendary Hero's cape of Light (HERO_LIGHT_CAPE_PARAMS)
     // SoH: the player-controlled Ganondorf's cloak (both cloths): roots and push direction set from outside, and his
     // body as capsules the cloth is kept out of
     u8 rootOverride;

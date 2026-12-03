@@ -65,9 +65,15 @@ static bool ShouldWearCape() {
     return true;
 }
 
+extern "C" void GdfHero_CapeLimb(PlayState* play, Player* hero, int limbIndex);
+
 extern "C" void LinkGanonCape_RecordLimb(PlayState* play, Player* player, int limbIndex) {
-    // Dark Link also draws with Player_PostLimbDrawGameplay
-    if (play == NULL || player != GET_PLAYER(play)) {
+    // Dark Link also draws with Player_PostLimbDrawGameplay ("Play as Ganondorf"'s Hero: his cape of Light's shoulders)
+    if (play != NULL && player != GET_PLAYER(play)) {
+        GdfHero_CapeLimb(play, player, limbIndex);
+        return;
+    }
+    if (play == NULL) {
         return;
     }
 
