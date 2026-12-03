@@ -2055,9 +2055,40 @@ u8* EnGanonMant_GetRobeTex(void) {
     return EnGanonMant_BuildRobeTex() ? sRobeMantTex : NULL;
 }
 
+// SoH: the Legendary Hero's cape: light, drawn as the flame cape is (see-through, flowing), in the Light Arrow's light,
+// and its collar of Light (the Fire Mantle's, at his size; no plumes, no chains)
+static void EnGanonMant_DrawHeroCape(PlayState* play, EnGanonMant* this) {
+    Vtx* own = EnGanonMant_GetOwnVertices(this);
+    Mtx* mtx;
+
+    if (own == NULL) {
+        return;
+    }
+    Matrix_Translate(this->anchor.x, this->anchor.y, this->anchor.z, MTXMODE_NEW);
+    Matrix_Scale(1.0f / LINK_GANON_CAPE_VTX_SCALE, 1.0f / LINK_GANON_CAPE_VTX_SCALE, 1.0f / LINK_GANON_CAPE_VTX_SCALE,
+                 MTXMODE_APPLY);
+    mtx = MATRIX_NEWMTX(play->state.gfxCtx);
+    if (GdfTune("cape.smooth", 1.0f) != 0.0f) {
+        FrameInterpolation_RecordSkinnedLimb(this, own, GANON_MANT_NUM_VTX);
+    }
+    EnGanonMant_DrawFire(play, mtx, own, 2);
+    if (GdfTune("hero.collar", 1.0f) != 0.0f) {
+        f32 was = sCollarScale;
+
+        sCollarScale = GdfTune("hero.collar_scale", 0.42f);
+        EnGanonMant_DrawCollar(play, this, mtx, 2);
+        sCollarScale = was;
+    }
+}
+
 void EnGanonMant_DrawCloak(PlayState* play, EnGanonMant* this) {
     s32 pad;
     Mtx* mtx;
+
+    if (this->isHeroCape) {
+        EnGanonMant_DrawHeroCape(play, this);
+        return;
+    }
 
     OPEN_DISPS(play->state.gfxCtx);
 
@@ -2074,28 +2105,6 @@ void EnGanonMant_DrawCloak(PlayState* play, EnGanonMant* this) {
 
     mtx = MATRIX_NEWMTX(play->state.gfxCtx);
     gSPMatrix(POLY_OPA_DISP++, mtx, G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
-
-    // SoH: the Legendary Hero's cape: light, drawn as the flame cape is (see-through, flowing), in gold and white
-    if (this->isHeroCape) {
-        Vtx* own = EnGanonMant_GetOwnVertices(this);
-
-        if (own != NULL) {
-            if (GdfTune("cape.smooth", 1.0f) != 0.0f) {
-                FrameInterpolation_RecordSkinnedLimb(this, own, GANON_MANT_NUM_VTX);
-            }
-            EnGanonMant_DrawFire(play, mtx, own, 2);
-            // and the collar of Light (the Fire Mantle's, at his size; no plumes, no chains)
-            if (GdfTune("hero.collar", 1.0f) != 0.0f) {
-                f32 was = sCollarScale;
-
-                sCollarScale = GdfTune("hero.collar_scale", 0.42f);
-                EnGanonMant_DrawCollar(play, this, mtx, 2);
-                sCollarScale = was;
-            }
-        }
-        CLOSE_DISPS(play->state.gfxCtx);
-        return;
-    }
 
     // set texture
     if (EnGanonMant_IsPhantom(this) && EnGanonMant_BuildPhantomTex()) {
