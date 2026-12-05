@@ -197,8 +197,81 @@ void ForEachDrawnVtx(const char* dlPath, const std::function<void(Vtx*)>& each) 
     }
 }
 
+// The Sages' six medallions round the middle (inlaid in its raised ring, each in two tiles of its own texture: spread
+// five times as wide they're the coloured slabs left round the Triforce): given the middle's own stone instead. Each
+// medallion tile's texture set-up in the platform's display list (its image, then its load and tile commands) is
+// overwritten with the floor's own, kept to be put back on leaving
+struct Patched {
+    Gfx* at;
+    Gfx was;
+};
+std::vector<Patched> sPatched;
+
+u32 GfxOp(const Gfx& g) {
+    return (u32)(g.words.w0 >> 24) & 0xFF;
+}
+
+void HideMedallions(bool hide) {
+    if (!hide) {
+        for (Patched& p : sPatched) {
+            *p.at = p.was;
+        }
+        sPatched.clear();
+        return;
+    }
+    if (!sPatched.empty()) {
+        return;
+    }
+    auto res = std::dynamic_pointer_cast<Fast::DisplayList>(
+        Ship::Context::GetRawInstance()->GetResourceManager()->LoadResource(ARENA_PLATFORM_DL_BODY));
+    if (res == nullptr) {
+        return;
+    }
+    sFoldKeep.push_back(res);
+    std::vector<Gfx>& c = res->Instructions;
+    // (a texture's set-up: its image (two entries: the command and its hash), then load, sync, load block, sync, tile,
+    // tile size)
+    static const u32 kSetup[6] = { 0xF5, 0xE6, 0xF3, 0xE7, 0xF5, 0xF2 };
+    auto isSetup = [&](size_t i) {
+        if ((i + 8 > c.size()) || (GfxOp(c[i]) != 0x20)) {
+            return false;
+        }
+        for (s32 k = 0; k < 6; k++) {
+            if (GfxOp(c[i + 2 + k]) != kSetup[k]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    size_t floor = c.size();
+    for (size_t i = 0; i < c.size(); i++) {
+        if (isSetup(i)) {
+            floor = i; // (the first: the stone floor's)
+            break;
+        }
+    }
+    if (floor == c.size()) {
+        SPDLOG_INFO("[GdfArena] medallions: no floor texture found");
+        return;
+    }
+    s32 tiles = 0;
+    for (size_t i = floor + 8; i < c.size(); i++) {
+        if (!isSetup(i) || ((c[i + 1].words.w0 == c[floor + 1].words.w0) && (c[i + 1].words.w1 == c[floor + 1].words.w1))) {
+            continue;
+        }
+        for (size_t k = 0; k < 8; k++) {
+            sPatched.push_back({ &c[i + k], c[i + k] });
+            c[i + k] = c[floor + k];
+        }
+        tiles++;
+        i += 7;
+    }
+    SPDLOG_INFO("[GdfArena] medallions hidden: {} tiles given the floor's stone", tiles);
+}
+
 void FoldDaises(bool fold) {
     if (!fold) {
+        HideMedallions(false);
         for (Folded& f : sFolded) {
             f.at->v.ob[0] = f.ob[0];
             f.at->v.ob[1] = f.ob[1];
@@ -210,6 +283,9 @@ void FoldDaises(bool fold) {
     }
     if (!sFolded.empty()) {
         return;
+    }
+    if (GdfTune("arena.medallions", 0.0f) == 0.0f) {
+        HideMedallions(true);
     }
     // (the platform's: all but the middle, which reaches 280 from the room's middle; the sky's: its band of daises)
     f32 keep = GdfTune("arena.middle_radius", 400.0f);
