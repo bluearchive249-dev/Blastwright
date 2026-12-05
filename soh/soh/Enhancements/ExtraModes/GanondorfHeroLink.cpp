@@ -58,6 +58,10 @@ s32 BossGanon_Player_BladeSwinging(void);
 void BossGanon_Player_Clash(PlayState* play);
 extern Vec3f gGdfPoundPos;
 extern u32 gGdfPoundFrame;
+s32 BossGanon2_Player_TailPos(Vec3f* out);
+s32 BossGanon2_Player_TailStunned(void);
+void BossGanon2_Player_TailStruck(PlayState* play);
+s32 PlayAsGanondorf_GanonTailOnly(PlayState* play);
 Actor* BossGanon_Player_Actor(void);
 f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
 f32 BossGanon_Player_CrackDarkAura(PlayState* play, f32 amount);
@@ -386,9 +390,23 @@ Vec3f GanonChest(PlayState* play) {
 // One of his own arts strikes Ganondorf: a hit he feels even in the air (no stun). Only that hit: its damage, his
 // flinch, nothing knocked out of the air and nothing else let through. His cape held up (R) turns it aside if it comes
 // at him from the front (true: it struck)
+// (Ganon's form: nothing but his tail can be hurt, till he's stunned: the blow glances off)
+bool GanonShrugsOff(PlayState* play, Vec3f at) {
+    if (!PlayAsGanondorf_GanonTailOnly(play)) {
+        return false;
+    }
+    EffectSsHitMark_SpawnFixedScale(play, 3, &at);
+    Audio_PlayActorSound2(&GET_PLAYER(play)->actor, NA_SE_IT_SHIELD_REFLECT_SW);
+    return true;
+}
+
 bool StrikeGanondorf(PlayState* play, Player* hero, const char* dmgKey, f32 dmgDef) {
     Player* player = GET_PLAYER(play);
     Vec3f at = GanonChest(play);
+
+    if (GanonShrugsOff(play, at)) {
+        return false;
+    }
     s16 from = (s16)(Math_Vec3f_Yaw(&player->actor.world.pos, &hero->actor.world.pos) - player->actor.shape.rot.y);
 
     if (PlayAsGanondorf_IsCapeShielding() && (ABS(from) < (s16)Tune("hero.cape_front", 16384.0f, 0, 32767))) {
@@ -1154,6 +1172,10 @@ bool ProjectileHits(PlayState* play, Vec3f from, const char* dmgKey, f32 dmgDef,
     Player* player = GET_PLAYER(play);
     Vec3f at = GanonChest(play);
 
+    if (GanonShrugsOff(play, at)) {
+        return false;
+    }
+
     if (capeGuards) {
         s16 side = (s16)(Math_Vec3f_Yaw(&player->actor.world.pos, &from) - player->actor.shape.rot.y);
         if (PlayAsGanondorf_IsCapeShielding() && (ABS(side) < (s16)Tune("hero.cape_front", 16384.0f, 0, 32767))) {
@@ -1539,6 +1561,10 @@ void RunHammer(PlayState* play, Player* hero, s16 t) {
 bool StrikeGanondorfEx(PlayState* play, Player* hero, const char* dmgKey, f32 dmgDef, bool throughCape, s8 flinch) {
     Player* player = GET_PLAYER(play);
     Vec3f at = GanonChest(play);
+
+    if (GanonShrugsOff(play, at)) {
+        return false;
+    }
     s16 from = (s16)(Math_Vec3f_Yaw(&player->actor.world.pos, &hero->actor.world.pos) - player->actor.shape.rot.y);
 
     if (!throughCape && PlayAsGanondorf_IsCapeShielding() &&
@@ -4195,6 +4221,25 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     FlurrySlow(play);
     Duel(play, hero);
     PoundBlow(play, hero);
+    // His sword on Ganon's tail: counted once a swing (enough of them stun him)
+    {
+        static bool sCounted = false;
+        Vec3f tail;
+
+        if (hero->meleeWeaponState == 0) {
+            sCounted = false;
+        } else if (!sCounted && PlayAsGanondorf_GanonTailOnly(play) && BossGanon2_Player_TailPos(&tail)) {
+            Vec3f blade = AheadOf(hero, 35.0f, 45.0f);
+
+            if ((Math_Vec3f_DistXZ(&blade, &tail) < GdfTune("ganon.tail_reach", 110.0f)) &&
+                (fabsf(blade.y - tail.y) < 160.0f)) {
+                sCounted = true;
+                BossGanon2_Player_TailStruck(play);
+                EffectSsHitMark_SpawnFixedScale(play, 0, &tail);
+                Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_STRIKE);
+            }
+        }
+    }
     if ((sH.flurryCd > 0) && (sH.act == HA_NONE)) {
         sH.flurryCd--;
     }
@@ -4264,7 +4309,10 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     f32 d = hero->actor.xzDistToPlayer;
     s32 hp = hero->actor.colChkInfo.health;
 
-    if (ready) {
+    // (Ganon's form: his tail or nothing; none of his arts, his bow or his bombs till he's down)
+    bool ganonTail = PlayAsGanondorf_GanonTailOnly(play) != 0;
+
+    if (ready && !ganonTail) {
         if ((hp * 4 <= sH.maxHealth) && (sH.potions > 0) && (d > 200.0f)) {
             StartAct(play, hero, HA_DRINK);
             RunAct(play, hero, input);
@@ -4412,6 +4460,33 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
             input->press.button = 0;
         }
         hero->actor.shape.rot.y = hero->actor.yawTowardsPlayer;
+        Vec3f tail;
+        if (ganonTail && BossGanon2_Player_TailPos(&tail) && (sH.spin == 0)) {
+            // Ganon: only his tail can be hurt. Round to it, and at it (his Z let go: facing it, not Ganon)
+            Vec3f* at = &hero->actor.world.pos;
+            f32 dt = Math_Vec3f_DistXZ(at, &tail);
+            s16 yt = Math_Vec3f_Yaw(at, &tail);
+
+            input->cur.button = 0;
+            hero->actor.shape.rot.y = hero->actor.world.rot.y = yt;
+            if (dt > GdfTune("ganon.tail_close", 60.0f)) {
+                SafeStick(play, input, hero, yt, 127.0f);
+            } else {
+                input->cur.stick_x = input->cur.stick_y = 0;
+                PadUtils_UpdateRelXY(input);
+                if (ready && (sH.meleeT >= sH.nextSwing)) {
+                    input->cur.button |= BTN_B;
+                    input->press.button |= BTN_B;
+                    input->prev.button &= (u16)~BTN_B;
+                    sH.nextSwing = (s16)(sH.meleeT + Tune("ganon.tail_swing_gap", 8.0f, 2, 60));
+                }
+            }
+            sH.meleeT++;
+            if (sH.meleeT > 3000) {
+                sH.meleeT = sH.nextSwing = 0;
+            }
+            return;
+        }
         if ((sH.guardT > 0) && (sH.spin == 0)) {
             // his Mirror Shield up to Ganondorf's swing; the moment it's spent, his answer
             input->cur.button = BTN_Z | BTN_R;

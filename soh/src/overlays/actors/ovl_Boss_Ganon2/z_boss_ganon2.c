@@ -3458,6 +3458,8 @@ static void BossGanon2_Player_Stomp(BossGanon2* this, PlayState* play);
 static void BossGanon2_Player_Charge(BossGanon2* this, PlayState* play);
 static void BossGanon2_Player_Roar(BossGanon2* this, PlayState* play);
 static void BossGanon2_Player_SwordThrow(BossGanon2* this, PlayState* play);
+static void BossGanon2_Player_TailStun(BossGanon2* this, PlayState* play);
+static u8 sGanonTailHits = 0; // his tail struck by the Hero since he was last stunned
 static void BossGanon2_Player_Hurt(BossGanon2* this, PlayState* play);
 static void BossGanon2_Player_Downed(BossGanon2* this, PlayState* play);
 static void BossGanon2_Player_Revert(BossGanon2* this, PlayState* play);
@@ -3762,6 +3764,7 @@ static void BossGanon2_Player_SetupSwing(BossGanon2* this, PlayState* play) {
         this->unk_194 = Animation_GetLastFrame(&gGanonRightSwordSwingAnim);
     }
     this->unk_198 = (this->unk_194 - 15.0f) - 5.0f;
+    this->skelAnime.playSpeed = GdfTune("ganon.swing_speed", 1.7f); // (quicker than the game's own)
     this->playerComboQueued = false;
     this->actionFunc = BossGanon2_Player_Swing;
 }
@@ -3891,6 +3894,46 @@ static void BossGanon2_Player_UpdateThrownSword(BossGanon2* this, PlayState* pla
         sGanonSwordBack = true;
         Audio_PlayActorSound2(&this->actor, NA_SE_IT_SHIELD_REFLECT_SW);
         EffectSsHitMark_SpawnFixedScale(play, 3, &hit);
+    }
+}
+
+// His tail, his one weak point: struck there enough times, he's stunned as the game's Ganon is (down on his knees),
+// open to the Hero's sword for a while ("ganon.stun_frames"), then up again
+static void BossGanon2_Player_SetupTailStun(BossGanon2* this, PlayState* play) {
+    Animation_MorphToPlayOnce(&this->skelAnime, &gGanonStunStartAnim, -3.0f);
+    this->unk_194 = Animation_GetLastFrame(&gGanonStunStartAnim);
+    this->unk_1AC = 0;
+    this->playerTimer = 0;
+    this->playerShockRadius = 0.0f;
+    this->playerChargeSpeed = 0.0f;
+    this->actionFunc = BossGanon2_Player_TailStun;
+    Audio_PlayActorSound2(&this->actor, NA_SE_EN_MGANON_DAMAGE);
+    Audio_PlayActorSound2(&this->actor, NA_SE_EN_MGANON_WALK);
+}
+
+static void BossGanon2_Player_TailStun(BossGanon2* this, PlayState* play) {
+    SkelAnime_Update(&this->skelAnime);
+
+    switch (this->unk_1AC) {
+        case 0:
+            if (Animation_OnFrame(&this->skelAnime, this->unk_194)) {
+                Animation_MorphToLoop(&this->skelAnime, &gGanonStunLoopAnim, 0.0f);
+                this->unk_1AC = 1;
+            }
+            break;
+        case 1:
+            if (this->playerTimer > (s16)GdfTune("ganon.stun_frames", 100.0f)) {
+                Animation_MorphToPlayOnce(&this->skelAnime, &gGanonStunEndAnim, -3.0f);
+                this->unk_194 = Animation_GetLastFrame(&gGanonStunEndAnim);
+                this->unk_1AC = 2;
+            }
+            break;
+        default:
+            if (Animation_OnFrame(&this->skelAnime, this->unk_194)) {
+                sGanonTailHits = 0;
+                BossGanon2_Player_SetupMove(this, play);
+            }
+            break;
     }
 }
 
@@ -4178,7 +4221,7 @@ static void BossGanon2_Player_Update(Actor* thisx, PlayState* play) {
             }
         } else if ((player->invincibilityTimer > 0) && (this->playerPrevInvincibilityTimer <= 0) &&
                    (this->actionFunc != BossGanon2_Player_Downed)) {
-            if (PlayAsGanondorf_GanonSuperArmor(play)) {
+            if (PlayAsGanondorf_GanonSuperArmor(play) || (this->actionFunc == BossGanon2_Player_TailStun)) {
                 // Super armour: he takes it without flinching (a red flash and his cry, and on with what he was doing)
                 this->unk_342 = 5;
                 Audio_PlayActorSound2(&this->actor, NA_SE_EN_MGANON_DAMAGE);
@@ -4269,8 +4312,11 @@ static void BossGanon2_Player_Update(Actor* thisx, PlayState* play) {
     // NPCs touched by his attacks last frame (Kill NPCs option)
     BossGanon_Player_KillNpcsNow(play);
 
-    // Swords
+    // Swords (as hard as the game's own Ganon's: "ganon.sword_damage")
     if (this->unk_312 != 0) {
+        for (i = 0; i < this->unk_444.count; i++) {
+            this->unk_444.elements[i].info.toucher.damage = (u8)CLAMP(GdfTune("ganon.sword_damage", 64.0f), 0, 255);
+        }
         CollisionCheck_SetAT(play, &play->colChkCtx, &this->unk_444.base);
         for (i = 0; i < this->unk_444.count; i++) {
             Vec3f center;
@@ -4289,6 +4335,7 @@ static void BossGanon2_Player_Update(Actor* thisx, PlayState* play) {
         this->playerCollider.dim.pos.x = (s16)player->actor.world.pos.x;
         this->playerCollider.dim.pos.y = (s16)(player->actor.floorHeight - 10.0f);
         this->playerCollider.dim.pos.z = (s16)player->actor.world.pos.z;
+        this->playerCollider.info.toucher.damage = (u8)CLAMP(GdfTune("ganon.stomp_damage", 64.0f), 0, 255);
         CollisionCheck_SetAT(play, &play->colChkCtx, &this->playerCollider.base);
         BossGanon_Player_NoteAttackCylinder(&this->playerCollider);
     } else if ((this->actionFunc == BossGanon2_Player_Charge) && (this->playerChargeSpeed > 5.0f)) {
@@ -4297,6 +4344,7 @@ static void BossGanon2_Player_Update(Actor* thisx, PlayState* play) {
         this->playerCollider.dim.pos.x = (s16)(thisx->world.pos.x + (Math_SinS(this->playerChargeYaw) * 70.0f));
         this->playerCollider.dim.pos.y = (s16)thisx->world.pos.y;
         this->playerCollider.dim.pos.z = (s16)(thisx->world.pos.z + (Math_CosS(this->playerChargeYaw) * 70.0f));
+        this->playerCollider.info.toucher.damage = (u8)CLAMP(GdfTune("ganon.charge_damage", 32.0f), 0, 255);
         CollisionCheck_SetAT(play, &play->colChkCtx, &this->playerCollider.base);
         BossGanon_Player_NoteAttackCylinder(&this->playerCollider);
     } else if (sGanonThrown >= 0) {
@@ -4309,6 +4357,7 @@ static void BossGanon2_Player_Update(Actor* thisx, PlayState* play) {
         this->playerCollider.dim.pos.x = (s16)sGanonSwordPos.x;
         this->playerCollider.dim.pos.y = (s16)(sGanonSwordPos.y - r);
         this->playerCollider.dim.pos.z = (s16)sGanonSwordPos.z;
+        this->playerCollider.info.toucher.damage = (u8)CLAMP(GdfTune("ganon.sword_damage", 64.0f), 0, 255);
         CollisionCheck_SetAT(play, &play->colChkCtx, &this->playerCollider.base);
         BossGanon_Player_NoteAttackCylinder(&this->playerCollider);
     }
@@ -4398,6 +4447,38 @@ static s32 BossGanon2_IsPlayerGanon(Actor* thisx) {
 }
 
 // Doing something other than walking around (Link stays put)
+// His tail's tip (the Hero aims there), false without a Ganon
+s32 BossGanon2_Player_TailPos(Vec3f* out) {
+    if ((sNetGanon == NULL) || (sNetGanon->actor.update == NULL) || (sNetGanon->unk_337 == 0)) {
+        return false;
+    }
+    *out = sNetGanon->unk_1C4;
+    return true;
+}
+
+// Down from blows to his tail: open to the sword
+s32 BossGanon2_Player_TailStunned(void) {
+    return (sNetGanon != NULL) && (sNetGanon->actor.update != NULL) &&
+           (sNetGanon->actionFunc == BossGanon2_Player_TailStun);
+}
+
+// The Hero's sword on his tail: enough of those ("ganon.tail_hits"), and he's stunned
+void BossGanon2_Player_TailStruck(PlayState* play) {
+    BossGanon2* this = sNetGanon;
+
+    if ((this == NULL) || (this->actor.update == NULL) || BossGanon2_Player_TailStunned() ||
+        (this->actionFunc == BossGanon2_Player_Downed) || (this->actionFunc == BossGanon2_Player_Revert) ||
+        (this->actionFunc == BossGanon2_Player_Emerge) || (this->actionFunc == BossGanon2_Player_Transform)) {
+        return;
+    }
+    this->unk_342 = 5; // (a red flash)
+    Audio_PlayActorSound2(&this->actor, NA_SE_EN_MGANON_DAMAGE);
+    if (++sGanonTailHits >= (u8)CLAMP(GdfTune("ganon.tail_hits", 3.0f), 1, 50)) {
+        sGanonThrown = -1;
+        BossGanon2_Player_SetupTailStun(this, play);
+    }
+}
+
 s32 BossGanon2_Player_IsBusy(Actor* thisx) {
     return BossGanon2_IsPlayerGanon(thisx) && (((BossGanon2*)thisx)->actionFunc != BossGanon2_Player_Move);
 }

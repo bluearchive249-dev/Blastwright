@@ -693,6 +693,12 @@ static void PlayAsGanondorf_OnPlayerUpdate() {
     UpdateCapeShield(play, player, dorf);
     UpdateWaterBoots(play, player, ShouldHideLink(play, player));
 
+    // Ganon's form: untouchable but for his tail (the Hero's blows to it are counted in GanondorfHeroLink.cpp), till
+    // they stun him; then his body is open to the sword
+    if (PlayAsGanondorf_GanonTailOnly(play) && (player->invincibilityTimer <= 0)) {
+        player->invincibilityTimer = -2;
+    }
+
     // Struck: a longer breather than Link's own before anything can hurt him again ("ganondorf.hit_iframes", frames;
     // Ganon's form too)
     {
@@ -1124,6 +1130,13 @@ extern "C" s32 PlayAsGanondorf_GanonSuperArmor(PlayState* play) {
     }
     return (ganon != NULL) && (GdfTune("ganon.super_armor", 1.0f) != 0.0f) && BossGanon2_Player_IsGanonForm(ganon) &&
            !BossGanon2_Player_IsReverting(ganon);
+}
+
+extern "C" s32 PlayAsGanondorf_GanonTailOnly(PlayState* play) {
+    Actor* ganon = (play != NULL) ? (Actor*)FindPlayerGanon(play) : NULL;
+
+    return (ganon != NULL) && (GdfTune("ganon.tail_only", 1.0f) != 0.0f) && BossGanon2_Player_IsGanonForm(ganon) &&
+           !BossGanon2_Player_IsReverting(ganon) && !BossGanon2_Player_TailStunned();
 }
 
 extern "C" f32 PlayAsGanondorf_TargetCameraScale(Player* player) {

@@ -136,5 +136,8 @@ s32 BossGanon2_Player_GetCharge(Actor* thisx, s16* yaw, f32* speed);
 void BossGanon2_Player_StopCharge(Actor* thisx, PlayState* play);
 void BossGanon2_Player_UpdateGuardShield(Actor* thisx, PlayState* play);
 f32 BossGanon2_Player_GetHeadHeight(Actor* thisx);
+s32 BossGanon2_Player_TailPos(Vec3f* out);
+s32 BossGanon2_Player_TailStunned(void);
+void BossGanon2_Player_TailStruck(PlayState* play);
 
 #endif
