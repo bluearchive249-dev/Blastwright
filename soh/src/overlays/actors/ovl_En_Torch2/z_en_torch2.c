@@ -128,7 +128,7 @@ static DamageTable sDamageTable = {
     /* Unknown 2     */ DMG_ENTRY(0, 0x0),
 };
 
-void EnTorch2_Init(Actor* thisx, PlayState* play2) {
+static void EnTorch2_InitBody(Actor* thisx, PlayState* play2) {
     PlayState* play = play2;
     Player* this = (Player*)thisx;
 
@@ -254,7 +254,7 @@ void EnTorch2_Backflip(Player* this, Input* input, Actor* thisx) {
     sCounterState = 0;
 }
 
-void EnTorch2_Update(Actor* thisx, PlayState* play2) {
+static void EnTorch2_UpdateBody(Actor* thisx, PlayState* play2) {
     PlayState* play = play2;
     Player* player2 = GET_PLAYER(play2);
     Player* player = player2;
@@ -850,6 +850,28 @@ void EnTorch2_Update(Actor* thisx, PlayState* play2) {
     if (GdfHero_Is(thisx)) {
         GdfHero_AfterUpdate(this, play);
     }
+}
+
+// Play as Ganondorf: the Hero is adult Link whatever the save's age (Young Ganondorf, by way of Malon): his hands, his
+// sword (the Master Sword, not the Kokiri Sword) and his items are all picked by the age, so he's set up and run as adult
+void EnTorch2_Init(Actor* thisx, PlayState* play) {
+    s32 age = gSaveContext.linkAge;
+
+    if (GdfHero_Is(thisx)) {
+        gSaveContext.linkAge = LINK_AGE_ADULT;
+    }
+    EnTorch2_InitBody(thisx, play);
+    gSaveContext.linkAge = age;
+}
+
+void EnTorch2_Update(Actor* thisx, PlayState* play) {
+    s32 age = gSaveContext.linkAge;
+
+    if (GdfHero_Is(thisx)) {
+        gSaveContext.linkAge = LINK_AGE_ADULT;
+    }
+    EnTorch2_UpdateBody(thisx, play);
+    gSaveContext.linkAge = age;
 }
 
 s32 EnTorch2_OverrideLimbDraw(PlayState* play, s32 limbIndex, Gfx** dList, Vec3f* pos, Vec3s* rot, void* thisx,

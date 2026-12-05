@@ -269,6 +269,31 @@ extern "C" Gfx* GanondorfTrident_GetDL(s32 index, f32* baseZ, f32* tipZ) {
 }
 
 // gdf_bicon_trident.bin: char[4] "GDFI", u16 width (32), u16 height (32), then width * height RGBA8 (rows top down)
+// A B icon from the mods folder: "GDFI", 32, 32, then 32x32 RGBA8 (in the app's folder, or its mods folder)
+static bool LoadBIcon(const char* name, u8* icon) {
+    const std::string candidates[] = {
+        Ship::Context::GetPathRelativeToAppDirectory(name),
+        Ship::Context::GetPathRelativeToAppDirectory(std::string("mods/") + name),
+        name,
+    };
+    for (const std::string& path : candidates) {
+        FILE* file = fopen(path.c_str(), "rb");
+        bool ok = false;
+
+        if (file == nullptr) {
+            continue;
+        }
+        u8 head[8];
+        if ((fread(head, 1, 8, file) == 8) && (memcmp(head, "GDFI", 4) == 0) && (head[4] == 32) && (head[5] == 0) &&
+            (head[6] == 32) && (head[7] == 0) && (fread(icon, 1, 32 * 32 * 4, file) == 32 * 32 * 4)) {
+            ok = true;
+        }
+        fclose(file);
+        return ok;
+    }
+    return false;
+}
+
 extern "C" u8* GanondorfTrident_GetBIcon(void) {
     alignas(8) static u8 sIcon[32 * 32 * 4];
     static bool sTriedIcon = false;
@@ -276,24 +301,20 @@ extern "C" u8* GanondorfTrident_GetBIcon(void) {
 
     if (!sTriedIcon) {
         sTriedIcon = true;
-        const std::string candidates[] = {
-            Ship::Context::GetPathRelativeToAppDirectory("gdf_bicon_trident.bin"),
-            Ship::Context::GetPathRelativeToAppDirectory("mods/gdf_bicon_trident.bin"),
-            "gdf_bicon_trident.bin",
-        };
-        for (const std::string& path : candidates) {
-            FILE* file = fopen(path.c_str(), "rb");
-            if (file == nullptr) {
-                continue;
-            }
-            u8 head[8];
-            if ((fread(head, 1, 8, file) == 8) && (memcmp(head, "GDFI", 4) == 0) && (head[4] == 32) && (head[5] == 0) &&
-                (head[6] == 32) && (head[7] == 0) && (fread(sIcon, 1, sizeof(sIcon), file) == sizeof(sIcon))) {
-                sHaveIcon = true;
-            }
-            fclose(file);
-            break;
-        }
+        sHaveIcon = LoadBIcon("gdf_bicon_trident.bin", sIcon);
+    }
+    return sHaveIcon ? sIcon : nullptr;
+}
+
+// Ganon's form: his sword's (gdf_bicon_ganonsword.bin, made from the game's own model of his sword)
+extern "C" u8* GanondorfTrident_GetGanonSwordIcon(void) {
+    alignas(8) static u8 sIcon[32 * 32 * 4];
+    static bool sTriedIcon = false;
+    static bool sHaveIcon = false;
+
+    if (!sTriedIcon) {
+        sTriedIcon = true;
+        sHaveIcon = LoadBIcon("gdf_bicon_ganonsword.bin", sIcon);
     }
     return sHaveIcon ? sIcon : nullptr;
 }

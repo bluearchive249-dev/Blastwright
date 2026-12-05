@@ -2858,6 +2858,8 @@ static u8* Interface_GdfPunchIcon(void) {
     return sIcon;
 }
 u8* GanondorfTrident_GetBIcon(void); // GanondorfTrident.cpp
+u8* GanondorfTrident_GetGanonSwordIcon(void);
+s32 PlayAsGanondorf_IsGanonFormOut(PlayState* play);
 
 static u8 sGdfRunDoActionTex[] ALIGNED8 = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -5696,6 +5698,10 @@ static void Interface_DrawImpl(PlayState* play) {
             // The trident's own, made from the player's model (gdf_bicon_trident.bin), when there is one
             if ((mode == 1) && (GanondorfTrident_GetBIcon() != NULL)) {
                 icon = GanondorfTrident_GetBIcon();
+            }
+            // Ganon's form: his sword (gdf_bicon_ganonsword.bin, from the game's model of it)
+            if (PlayAsGanondorf_IsGanonFormOut(play) && (GanondorfTrident_GetGanonSwordIcon() != NULL)) {
+                icon = GanondorfTrident_GetGanonSwordIcon();
             }
             if (fullUi) {
                 Interface_DrawItemIconTexture(play, icon, 0);

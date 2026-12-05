@@ -79,6 +79,15 @@ int16_t OTRGetRectDimensionFromRightEdge(float v);
 float OTRGetAspectRatio(void);
 }
 
+// (the Hero's hands and sword are adult Link's, the Master Sword's, even with the save a child's)
+static void HeroModelGroup(Player* hero, u8 group) {
+    s32 age = gSaveContext.linkAge;
+
+    gSaveContext.linkAge = LINK_AGE_ADULT;
+    Player_SetModelGroup(hero, group);
+    gSaveContext.linkAge = age;
+}
+
 static void StunGanondorf(PlayState* play, bool light);
 
 namespace {
@@ -164,6 +173,7 @@ struct HeroState {
     s16 clashCd = 0, recoil = 0, guardT = 0;
     bool tauntNext = false; // (Ganondorf tumbled out of the air by his flight: the taunt once he's down)
     f32 topY = -99999.0f;   // Ganondorf's Tower: the floor's height (the highest he's stood on there)
+    s16 climbCd = 0;        // (just up: not straight into another climb)
 };
 HeroState sH;
 
@@ -323,7 +333,7 @@ void EndAct(PlayState* play, Player* hero) {
     hero->stateFlags3 &= ~PLAYER_STATE3_PAUSE_ACTION_FUNC;
     hero->itemAction = PLAYER_IA_SWORD_MASTER;
     hero->heldItemAction = PLAYER_IA_SWORD_MASTER;
-    Player_SetModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
+    HeroModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
     play->func_11D54(hero, play); // (back to standing ready)
     sH.cooldown = (s16)((f32)Tune("hero.item_wait", 100.0f, 10, 2000) + Rand_ZeroFloat(80.0f));
 }
@@ -613,7 +623,7 @@ void RunHook(PlayState* play, Player* hero, s16 t) {
 
     if (t == 0) {
         hero->itemAction = hero->heldItemAction = PLAYER_IA_LONGSHOT;
-        Player_SetModelGroup(hero, PLAYER_MODELGROUP_HOOKSHOT);
+        HeroModelGroup(hero, PLAYER_MODELGROUP_HOOKSHOT);
         Anim(play, hero, gPlayerAnim_link_hook_shot_ready, false);
         Audio_PlayActorSound2(&hero->actor, NA_SE_IT_HOOKSHOT_READY);
         sH.hookOut = sH.hooked = false;
@@ -675,7 +685,7 @@ void RunHook(PlayState* play, Player* hero, s16 t) {
         sH.hookOut = false;
         sH.struck = true;
         hero->itemAction = hero->heldItemAction = PLAYER_IA_SWORD_MASTER;
-        Player_SetModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
+        HeroModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
         Anim(play, hero, gPlayerAnim_link_fighter_Lpower_jump_kiru_hit, false, -2.0f);
         Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
         Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
@@ -1490,7 +1500,7 @@ void RunHammer(PlayState* play, Player* hero, s16 t) {
 
     if (t == 0) {
         hero->itemAction = hero->heldItemAction = PLAYER_IA_HAMMER;
-        Player_SetModelGroup(hero, PLAYER_MODELGROUP_HAMMER);
+        HeroModelGroup(hero, PLAYER_MODELGROUP_HAMMER);
         Anim(play, hero, gPlayerAnim_link_hammer_hit, false, -2.0f);
         Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
     }
@@ -1776,7 +1786,7 @@ void RunMortal(PlayState* play, Player* hero, s16 t) {
         sH.struck = false;
         sH.lunge = 0; // (frames since he drew, 0 not yet)
         hero->itemAction = hero->heldItemAction = PLAYER_IA_NONE;
-        Player_SetModelGroup(hero, PLAYER_MODELGROUP_DEFAULT); // (sheathed)
+        HeroModelGroup(hero, PLAYER_MODELGROUP_DEFAULT); // (sheathed)
         Anim(play, hero, gPlayerAnim_link_normal_wait, true, -4.0f);
         Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_PUTAWAY);
     }
@@ -1806,7 +1816,7 @@ void RunMortal(PlayState* play, Player* hero, s16 t) {
             }
             hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = (s16)(yaw + 0x8000);
             hero->itemAction = hero->heldItemAction = PLAYER_IA_SWORD_MASTER;
-            Player_SetModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
+            HeroModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
             Anim(play, hero, gPlayerAnim_link_fighter_Lside_kiru, false, 0.0f);
             Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_PICKOUT);
             Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
@@ -1825,7 +1835,7 @@ void RunMortal(PlayState* play, Player* hero, s16 t) {
         if (t > wait) {
             // nobody came: drawn again, and on
             hero->itemAction = hero->heldItemAction = PLAYER_IA_SWORD_MASTER;
-            Player_SetModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
+            HeroModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
             Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_PICKOUT);
             EndAct(play, hero);
         }
@@ -2043,7 +2053,7 @@ void RunTaunt(PlayState* play, Player* hero, s16 t) {
         sH.from = hero->actor.world.pos;
         sH.to = FloorAt(play, want, hero->actor.world.pos.y) ? want : hero->actor.world.pos;
         hero->itemAction = hero->heldItemAction = PLAYER_IA_NONE;
-        Player_SetModelGroup(hero, PLAYER_MODELGROUP_DEFAULT); // (the sword away: he doesn't need it for this)
+        HeroModelGroup(hero, PLAYER_MODELGROUP_DEFAULT); // (the sword away: he doesn't need it for this)
         Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_PUTAWAY);
     }
     if (t <= move) {
@@ -2090,56 +2100,51 @@ void TauntPose(Player* hero) {
 }
 
 // ---- Ganondorf's Tower: the floor given way under him ----
-// The middle of the tower's floor, its pillar: where its tiles (Bg_Ganon_Otyuka) are gathered round
-Vec3f TowerMiddle(PlayState* play) {
-    Vec3f sum = { 0.0f, 0.0f, 0.0f };
-    s32 n = 0;
-
-    for (Actor* a = play->actorCtx.actorLists[ACTORCAT_PROP].head; a != nullptr; a = a->next) {
-        if (a->id == ACTOR_BG_GANON_OTYUKA) {
-            sum.x += a->home.pos.x;
-            sum.z += a->home.pos.z;
-            n++;
-        }
-    }
-    if (n > 0) {
-        sum.x /= (f32)n;
-        sum.z /= (f32)n;
-    }
-    return sum;
-}
-
-// Fallen through to the floor below: across to the middle pillar, up its side hand over hand, and over its top
+// The tower's middle pillar: the square of floor left standing in the middle of the room (its collision: 240 across at
+// the floor's height, round the room's middle, from the floor below up), "tower.pillar_center" and "tower.pillar_half"
+// Fallen through to the floor below: across to the nearest face of the middle pillar, up it hand over hand, and over
+// its edge onto its top
 void RunClimb(PlayState* play, Player* hero, s16 t) {
     Vec3f* pos = &hero->actor.world.pos;
-    f32 r = GdfTune("tower.pillar_radius", 150.0f);
+    f32 half = GdfTune("tower.pillar_half", 120.0f);
+    f32 cx = GdfTuneAt("tower.pillar_center", 0, 0.0f);
+    f32 cz = GdfTuneAt("tower.pillar_center", 1, 0.0f);
 
     if (t == 0) {
-        sH.to = TowerMiddle(play);
+        // (its face nearest him, and where on it: off its corners)
+        f32 dx = pos->x - cx, dz = pos->z - cz;
+        f32 out = half + GdfTune("tower.climb_off", 22.0f);
+        f32 edge = half - 30.0f;
+
+        if (fabsf(dx) > fabsf(dz)) {
+            sH.to = { cx + ((dx > 0.0f) ? out : -out), pos->y, cz + CLAMP(dz, -edge, edge) };
+            sH.artYaw = (dx > 0.0f) ? (s16)-0x4000 : (s16)0x4000; // (facing the face: toward -x or +x)
+        } else {
+            sH.to = { cx + CLAMP(dx, -edge, edge), pos->y, cz + ((dz > 0.0f) ? out : -out) };
+            sH.artYaw = (dz > 0.0f) ? (s16)0x8000 : (s16)0;
+        }
         sH.lunge = 0; // 0 to the pillar, 1 up it, 2 over the top
         Anim(play, hero, gPlayerAnim_link_normal_run, true, -4.0f);
     }
-    s16 toMiddle = Math_Vec3f_Yaw(pos, &sH.to);
-    f32 d = Math_Vec3f_DistXZ(pos, &sH.to);
-
     hero->actor.velocity.y = 0.0f;
     switch (sH.lunge) {
         case 0: { // across to its foot
-            f32 step = MIN(GdfTune("tower.climb_run", 9.0f), MAX(d - r, 0.0f));
+            f32 d = Math_Vec3f_DistXZ(pos, &sH.to);
+            s16 yaw = Math_Vec3f_Yaw(pos, &sH.to);
+            f32 step = MIN(GdfTune("tower.climb_run", 9.0f), d);
 
-            pos->x += Math_SinS(toMiddle) * step;
-            pos->z += Math_CosS(toMiddle) * step;
-            hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = toMiddle;
-            if ((d - r < 4.0f) || (t > 200)) {
+            pos->x += Math_SinS(yaw) * step;
+            pos->z += Math_CosS(yaw) * step;
+            hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = (d > 1.0f) ? yaw : sH.artYaw;
+            if ((d < 2.0f) || (t > 200)) {
                 sH.lunge = 1;
-                sH.artY = pos->y;
                 Anim(play, hero, gPlayerAnim_link_normal_Fclimb_startA, false, -4.0f);
                 Audio_PlayActorSound2(&hero->actor, NA_SE_PL_CLIMB_CLIFF);
             }
             break;
         }
-        case 1: // up its side, hand over hand
-            hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = toMiddle;
+        case 1: // up its face, hand over hand
+            hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = sH.artYaw;
             pos->y += GdfTune("tower.climb_speed", 5.0f);
             if ((t % 12) == 0) {
                 Anim(play, hero, ((t / 12) % 2) ? gPlayerAnim_link_normal_Fclimb_upL : gPlayerAnim_link_normal_Fclimb_upR,
@@ -2153,19 +2158,34 @@ void RunClimb(PlayState* play, Player* hero, s16 t) {
                 Anim(play, hero, gPlayerAnim_link_normal_jump_climb_up, false, -2.0f);
             }
             break;
-        default: { // over its top, and on his feet
+        default: { // over its edge, onto its top (well inside it: there's floor there)
             f32 u = MIN(sH.beamRoll / 12.0f, 1.0f);
-            Vec3f top = { sH.to.x - Math_SinS(toMiddle) * -0.0f, sH.topY, sH.to.z };
-            f32 in = r - GdfTune("tower.climb_over", 50.0f);
-            Vec3f land = { sH.to.x - Math_SinS(toMiddle) * in, sH.topY, sH.to.z - Math_CosS(toMiddle) * in };
+            f32 in = GdfTune("tower.climb_over", 55.0f) + GdfTune("tower.climb_off", 22.0f);
+            Vec3f land = { sH.from.x + Math_SinS(sH.artYaw) * in, sH.topY, sH.from.z + Math_CosS(sH.artYaw) * in };
 
-            (void)top;
+            land.x = CLAMP(land.x, cx - half + 20.0f, cx + half - 20.0f);
+            land.z = CLAMP(land.z, cz - half + 20.0f, cz + half - 20.0f);
             sH.beamRoll += 1.0f;
             pos->x = sH.from.x + (land.x - sH.from.x) * u;
             pos->z = sH.from.z + (land.z - sH.from.z) * u;
             pos->y = sH.from.y + (land.y - sH.from.y) * u;
             if (sH.beamRoll > 16.0f) {
-                ToFloor(play, hero);
+                // (set down on its top: only if there's floor right there, at the tower's floor height)
+                Vec3f probe = *pos;
+                CollisionPoly* poly;
+                s32 bgId;
+                f32 floorY;
+
+                probe.y = sH.topY + 40.0f;
+                floorY = BgCheck_EntityRaycastFloor3(&play->colCtx, &poly, &bgId, &probe);
+                if ((floorY > BGCHECK_Y_MIN + 1.0f) && (fabsf(floorY - sH.topY) < 60.0f)) {
+                    pos->y = floorY;
+                } else {
+                    pos->y = sH.topY;
+                }
+                hero->actor.floorHeight = pos->y;
+                hero->actor.bgCheckFlags |= BGCHECKFLAG_GROUND;
+                sH.climbCd = 40;
                 EndAct(play, hero);
             }
             break;
@@ -2216,7 +2236,7 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
                 sH.arrow = (Classic() && (PlayAsGanondorf_IsLevitating() || (sH.shockT > 0))) ? ARROW_LIGHT
                                                                         : kinds[(s32)Rand_ZeroFloat(2.99f)];
                 hero->itemAction = hero->heldItemAction = PLAYER_IA_BOW_LIGHT;
-                Player_SetModelGroup(hero, PLAYER_MODELGROUP_BOW_SLINGSHOT);
+                HeroModelGroup(hero, PLAYER_MODELGROUP_BOW_SLINGSHOT);
                 Anim(play, hero, gPlayerAnim_link_bow_bow_ready, false);
                 Audio_PlayActorSound2(&hero->actor, NA_SE_IT_BOW_DRAW);
             } else if (t == 18) {
@@ -2233,7 +2253,7 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
         case HA_BOMB:
             if (t == 0) {
                 hero->itemAction = hero->heldItemAction = PLAYER_IA_BOMB;
-                Player_SetModelGroup(hero, PLAYER_MODELGROUP_EXPLOSIVES);
+                HeroModelGroup(hero, PLAYER_MODELGROUP_EXPLOSIVES);
                 Anim(play, hero, gPlayerAnim_link_normal_light_bom, false);
             } else if (t == 8) {
                 Vec3f at = AheadOf(hero, 75.0f, 6.0f);
@@ -2273,7 +2293,7 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
         case HA_DIN:
             if (t == 0) {
                 hero->itemAction = hero->heldItemAction = PLAYER_IA_NONE;
-                Player_SetModelGroup(hero, PLAYER_MODELGROUP_DEFAULT);
+                HeroModelGroup(hero, PLAYER_MODELGROUP_DEFAULT);
                 Anim(play, hero, gPlayerAnim_link_magic_honoo1, false);
                 Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
             } else if (t == 12) {
@@ -2298,7 +2318,7 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
         case HA_NAYRU:
             if (t == 0) {
                 hero->itemAction = hero->heldItemAction = PLAYER_IA_NONE;
-                Player_SetModelGroup(hero, PLAYER_MODELGROUP_DEFAULT);
+                HeroModelGroup(hero, PLAYER_MODELGROUP_DEFAULT);
                 Anim(play, hero, gPlayerAnim_link_magic_tamashii1, false);
             } else if (t == 14) {
                 sH.nayru = (s16)Tune("hero.nayru_frames", 600.0f, 20, 30000);
@@ -2363,7 +2383,7 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
         case HA_DRINK:
             if (t == 0) {
                 hero->itemAction = hero->heldItemAction = PLAYER_IA_BOTTLE_POTION_RED;
-                Player_SetModelGroup(hero, PLAYER_MODELGROUP_BOTTLE);
+                HeroModelGroup(hero, PLAYER_MODELGROUP_BOTTLE);
                 Anim(play, hero, gPlayerAnim_link_bottle_drink_demo_start, false);
             } else if (t == 18) {
                 Anim(play, hero, gPlayerAnim_link_bottle_drink_demo_wait, true);
@@ -4097,7 +4117,7 @@ extern "C" void GdfHero_Init(Player* hero, PlayState* play) {
     hero->currentShield = PLAYER_SHIELD_MIRROR;
     hero->currentTunic = PLAYER_TUNIC_KOKIRI;
     hero->currentBoots = PLAYER_BOOTS_KOKIRI;
-    Player_SetModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
+    HeroModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
     hero->actor.colChkInfo.health = sH.maxHealth;
     hero->meleeWeaponQuads[0].info.toucher.damage = hero->meleeWeaponQuads[1].info.toucher.damage =
         (u8)Tune("hero.sword_damage", 8.0f, 0, 255);
@@ -4181,12 +4201,16 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     bool tower = (play->sceneNum == SCENE_GANONDORF_BOSS);
     bool grounded = (hero->actor.bgCheckFlags & BGCHECKFLAG_GROUND) && (hero->actor.floorHeight > (BGCHECK_Y_MIN + 1.0f));
 
+    if (sH.climbCd > 0) {
+        sH.climbCd--;
+    }
     if (tower && grounded && (sH.act != HA_CLIMB)) {
         // (the tower's floor: the highest he's stood on; fallen through it to the floor below, he climbs back up the
         // middle pillar)
         if (hero->actor.world.pos.y > sH.topY) {
             sH.topY = hero->actor.world.pos.y;
         } else if ((hero->actor.world.pos.y < sH.topY - GdfTune("tower.fall_drop", 150.0f)) && (sH.act == HA_NONE) &&
+                   (sH.climbCd == 0) &&
                    (sH.fallenT == 0) && (hero->knockbackType == 0) && Tune("tower.climb", 1.0f, 0, 1)) {
             StartAct(play, hero, HA_CLIMB);
         }
@@ -4628,7 +4652,7 @@ extern "C" s32 GdfHero_Fallen(Player* hero, PlayState* play) {
 
     if (sH.act != HA_NONE) {
         sH.act = HA_NONE;
-        Player_SetModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
+        HeroModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
     }
     hero->meleeWeaponQuads[0].base.atFlags &= ~AT_ON;
     hero->meleeWeaponQuads[1].base.atFlags &= ~AT_ON;
