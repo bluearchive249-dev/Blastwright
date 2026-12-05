@@ -1101,6 +1101,9 @@ struct Boulder {
     Vec3f pos = {}, dir = {};
     f32 speed = 0.0f, spin = 0.0f;
     s16 t = 0, delay = 0;
+    u8 phase = 0;    // 0 rising out of the ground, 1 held in the air over him, 2 off at Ganondorf
+    s16 hold = 0;    // frames it's held there
+    Vec3f home = {}; // where it's held
 };
 Boulder sBoulders[8];
 
@@ -1285,9 +1288,42 @@ void UpdateProjectiles(PlayState* play, Player* hero) {
             continue;
         }
         if (b.t++ == 0) {
-            Audio_PlayActorSound2(&player->actor, NA_SE_EV_TRIFORCE_FLASH);
-            LightRing(play, b.pos, 255, 240, 170, 30, 60, 14);
-            Sparkles(play, &b.pos, 16, 255, 240, 170);
+            // (bursting up out of the ground)
+            Vec3f g = b.pos;
+            g.y += 40.0f;
+            Audio_PlayActorSound2(&hero->actor, NA_SE_EV_STONE_BOUND);
+            LightRing(play, g, 255, 240, 170, 16, 40, 12);
+            EffectSsHahen_SpawnBurst(play, &g, 8.0f, 0, 8, 6, 8, -1, 10, NULL);
+        }
+        if (b.phase == 0) {
+            // rising to where it's held, slowing as it gets there
+            Math_ApproachF(&b.pos.y, b.home.y, 0.25f, 40.0f);
+            b.spin += 0.15f;
+            Sparkles(play, &b.pos, 1, 255, 240, 170);
+            if (fabsf(b.pos.y - b.home.y) < 4.0f) {
+                b.phase = 1;
+            }
+            continue;
+        }
+        if (b.phase == 1) {
+            // held there, humming, turning slowly, light gathering in it
+            b.pos.y = b.home.y + Math_SinS((s16)(b.t * 0x900)) * 6.0f;
+            b.spin += 0.05f;
+            if ((b.t % 3) == 0) {
+                Sparkles(play, &b.pos, 2, 255, 250, 210);
+            }
+            if (--b.hold <= 0) {
+                // off: straight at him, fast from the start, faster every frame
+                Vec3f to = { chest.x - b.pos.x, chest.y - b.pos.y, chest.z - b.pos.z };
+                f32 l = MAX(sqrtf(SQ(to.x) + SQ(to.y) + SQ(to.z)), 1.0f);
+                b.dir = { to.x / l, to.y / l, to.z / l };
+                b.speed = GdfTune("hero.boulder_launch", 12.0f);
+                b.phase = 2;
+                Audio_PlayActorSound2(&hero->actor, NA_SE_IT_EXPLOSION_LIGHT);
+                Audio_PlayActorSound2(&hero->actor, NA_SE_EN_GANON_FIRE); // (its rush)
+                LightRing(play, b.pos, 255, 235, 140, 20, 50, 10);
+            }
+            continue;
         }
         Vec3f was = b.pos;
         Vec3f want = { chest.x - b.pos.x, chest.y - b.pos.y, chest.z - b.pos.z };
@@ -1422,26 +1458,50 @@ void RunHammer(PlayState* play, Player* hero, s16 t) {
         Audio_PlayActorSound2(&hero->actor, NA_SE_IT_EXPLOSION_LIGHT);
         LightRing(play, at, 255, 235, 140, 24, 60, 14);
         Sparkles(play, &at, 20, 255, 240, 170);
-        // (the hammer strikes the ground and the sky answers: the boulders come down out of the sky round Ganondorf,
-        // one after another, a flash where each appears)
+        // The slam: the ground shakes, light bursts out of it in rings, rock flies; and out of the ground round him
+        // the boulders of light rise, up over his head, held there in a row, then off at Ganondorf one after another
         (void)toward;
-        for (s32 i = 0, made = 0; (i < ARRAY_COUNT(sBoulders)) && (made < n); i++) {
-            if (sBoulders[i].on) {
-                continue;
+        {
+            Vec3f zero = { 0.0f, 0.0f, 0.0f };
+            Vec3f ground = at;
+            s16 q = Quake_Add(GET_ACTIVE_CAM(play), 3);
+
+            Quake_SetSpeed(q, 24000);
+            Quake_SetQuakeValues(q, (s16)Tune("hero.hammer_quake", 10.0f, 0, 60), 0, 0, 0);
+            Quake_SetCountdown(q, 18);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_EV_BOX_BREAK); // (the ground giving)
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_BOMB_EXPLOSION);
+            LightRing(play, ground, 255, 255, 230, 40, 110, 18);
+            LightRing(play, ground, 255, 220, 100, 20, 70, 24);
+            EffectSsBlast_SpawnWhiteShockwave(play, &ground, &zero, &zero);
+            EffectSsHahen_SpawnBurst(play, &ground, 14.0f, 0, 12, 10, 18, -1, 10, NULL);
+            Sparkles(play, &ground, 40, 255, 240, 170);
+        }
+        {
+            f32 side = GdfTuneAt("hero.boulder_hold_at", 0, 120.0f);  // (apart, side by side)
+            f32 up = GdfTuneAt("hero.boulder_hold_at", 1, 220.0f);    // (over his head)
+            s16 yaw = hero->actor.shape.rot.y;
+            for (s32 i = 0, made = 0; (i < ARRAY_COUNT(sBoulders)) && (made < n); i++) {
+                if (sBoulders[i].on) {
+                    continue;
+                }
+                Boulder& b = sBoulders[i];
+                f32 off = ((f32)made - (f32)(n - 1) * 0.5f) * side;
+                f32 lift = up + 40.0f * (1.0f - fabsf(off) / MAX(side * n * 0.5f, 1.0f)); // (the middle ones higher)
+                b = Boulder();
+                b.on = true;
+                b.home = hero->actor.world.pos;
+                b.home.x += Math_CosS(yaw) * off - Math_SinS(yaw) * 30.0f;
+                b.home.z += -Math_SinS(yaw) * off - Math_CosS(yaw) * 30.0f;
+                b.home.y += lift;
+                b.pos = b.home;
+                b.pos.y = hero->actor.world.pos.y - 40.0f; // (out of the ground under where it'll hang)
+                b.phase = 0;
+                b.hold = (s16)(Tune("hero.boulder_hold", 20.0f, 0, 600) + made * Tune("hero.boulder_gap", 8.0f, 0, 120));
+                b.speed = GdfTune("hero.boulder_speed", 2.0f);
+                b.delay = (s16)(made * 2);
+                made++;
             }
-            Boulder& b = sBoulders[i];
-            s16 a = (s16)(Rand_ZeroFloat(65535.0f));
-            f32 r = GdfTuneAt("hero.boulder_from", 0, 350.0f) + Rand_ZeroFloat(200.0f);
-            b = Boulder();
-            b.on = true;
-            b.pos = player->actor.world.pos;
-            b.pos.x += Math_SinS(a) * r;
-            b.pos.z += Math_CosS(a) * r;
-            b.pos.y += GdfTuneAt("hero.boulder_from", 1, 900.0f) + Rand_ZeroFloat(200.0f);
-            b.dir = { -Math_SinS(a) * 0.3f, -1.0f, -Math_CosS(a) * 0.3f };
-            b.speed = GdfTune("hero.boulder_speed", 2.0f);
-            b.delay = (s16)(made * Tune("hero.boulder_gap", 10.0f, 0, 120));
-            made++;
         }
     }
     if (t > impact + 14) {
