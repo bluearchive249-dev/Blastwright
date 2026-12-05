@@ -269,9 +269,64 @@ void HideMedallions(bool hide) {
     SPDLOG_INFO("[GdfArena] medallions hidden: {} tiles given the floor's stone", tiles);
 }
 
+// The middle of the Chamber's sky model: the Triforce, the frames round the six medallions and the middle's rim, made
+// to sit on the platform (in the Chamber both are one size). The sky is drawn larger than the platform is spread, so
+// drawn with it they sat out of place (the frames well inside the medallions, too low). A copy of the sky's display
+// list draws its own copy of the points, everything but the middle folded away, with the platform's own spread; the
+// game's sky has its middle folded instead.
+std::vector<Gfx> sCenterDL;
+std::vector<Vtx> sCenterVtx;
+
+f32 SkyCenterRadius() {
+    return GdfTune("arena.sky_center", 600.0f);
+}
+
+void BuildSkyCenter() {
+    auto mgr = Ship::Context::GetRawInstance()->GetResourceManager();
+    auto dl = std::dynamic_pointer_cast<Fast::DisplayList>(mgr->LoadResource(ARENA_SKY_DL_BODY));
+    size_t count = 0;
+    Vtx* vtx = SkyVtx(&count);
+    f32 rad = SkyCenterRadius();
+
+    sCenterDL.clear();
+    sCenterVtx.clear();
+    if ((dl == nullptr) || (vtx == nullptr) || (count == 0)) {
+        SPDLOG_INFO("[GdfArena] sky middle: no model");
+        return;
+    }
+    sFoldKeep.push_back(dl);
+    sCenterVtx.assign(vtx, vtx + count);
+    for (Vtx& v : sCenterVtx) {
+        if (SQ((f32)v.v.ob[0]) + SQ((f32)v.v.ob[2]) >= SQ(rad)) {
+            v.v.ob[0] = 0;
+            v.v.ob[1] = -2000;
+            v.v.ob[2] = 0;
+        }
+    }
+    sCenterDL = dl->Instructions;
+    s32 loads = 0;
+    for (size_t i = 0; i + 1 < sCenterDL.size(); i++) {
+        if (GfxOp(sCenterDL[i]) != 0x32) {
+            continue;
+        }
+        uintptr_t offset = sCenterDL[i].words.w1;
+        if (offset > 0xFFFFF) {
+            // (already a pointer into the game's own points: the same place in the copy)
+            offset = (uintptr_t)((char*)offset - (char*)vtx);
+        }
+        // (a pointer, which the renderer takes as is)
+        sCenterDL[i].words.w1 = (uintptr_t)((char*)sCenterVtx.data() + offset);
+        loads++;
+        i++;
+    }
+    SPDLOG_INFO("[GdfArena] sky middle: {} points, {} loads, drawn with the platform", sCenterVtx.size(), loads);
+}
+
 void FoldDaises(bool fold) {
     if (!fold) {
         HideMedallions(false);
+        sCenterDL.clear();
+        sCenterVtx.clear();
         for (Folded& f : sFolded) {
             f.at->v.ob[0] = f.ob[0];
             f.at->v.ob[1] = f.ob[1];
@@ -284,9 +339,11 @@ void FoldDaises(bool fold) {
     if (!sFolded.empty()) {
         return;
     }
-    if (GdfTune("arena.medallions", 0.0f) == 0.0f) {
+    if (GdfTune("arena.medallions", 1.0f) == 0.0f) {
         HideMedallions(true);
     }
+    BuildSkyCenter(); // (from the points as they are, before any are folded)
+    f32 center = sCenterDL.empty() ? 0.0f : SkyCenterRadius();
     // (the platform's: all but the middle, which reaches 280 from the room's middle; the sky's: its band of daises)
     f32 keep = GdfTune("arena.middle_radius", 400.0f);
     f32 band0 = GdfTuneAt("arena.dais_band", 0, 600.0f);
@@ -294,7 +351,8 @@ void FoldDaises(bool fold) {
     for (s32 which = 0; which < 2; which++) {
         ForEachDrawnVtx((which == 0) ? ARENA_PLATFORM_DL_BODY : ARENA_SKY_DL_BODY, [&](Vtx* v) {
             f32 r2 = SQ((f32)v->v.ob[0]) + SQ((f32)v->v.ob[2]);
-            bool dais = (which == 0) ? (r2 > SQ(keep)) : ((r2 > SQ(band0)) && (r2 < SQ(band1)));
+            bool dais = (which == 0) ? (r2 > SQ(keep))
+                                     : (((r2 > SQ(band0)) && (r2 < SQ(band1))) || (r2 < SQ(center)));
 
             if (!dais) {
                 return;
@@ -514,6 +572,13 @@ static void Arena_Draw(Actor* thisx, PlayState* play) {
     gSPMatrix(POLY_XLU_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
     gSPDisplayList(POLY_XLU_DISP++, (Gfx*)ARENA_SKY_DL);
     FoldDaises(!DaisesShown());
+    // The sky's middle (the Triforce, the medallions' frames, the rim), on the platform, spread as it is
+    if (!sCenterDL.empty()) {
+        Matrix_Translate(0.0f, 0.0f, 0.0f, MTXMODE_NEW);
+        Matrix_Scale(k, 1.0f, k, MTXMODE_APPLY);
+        gSPMatrix(POLY_XLU_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+        gSPDisplayList(POLY_XLU_DISP++, sCenterDL.data());
+    }
     // The platform, spread out (not taller)
     Gfx_SetupDL_25Opa(play->state.gfxCtx);
     gDPSetEnvColor(POLY_OPA_DISP++, 128, 128, 128, 128);
