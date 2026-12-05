@@ -7,6 +7,7 @@
 #include "z_bg_ganon_otyuka.h"
 #include "overlays/actors/ovl_Boss_Ganon/z_boss_ganon.h"
 #include "vt.h"
+#include "soh/Enhancements/ExtraModes/GanondorfTuning.h"
 
 #include "soh/frame_interpolation.h"
 
@@ -97,6 +98,29 @@ void BgGanonOtyuka_Destroy(Actor* thisx, PlayState* play2) {
     osSyncPrintf(VT_RST);
 }
 
+// SoH: "Play as Ganondorf": his ground pound (R+B) breaks the floor round where it strikes, as the game's Ganondorf
+// does with his: the tiles within "tower.pound_break_radius" of it fall (not the one he stands on)
+static s32 BgGanonOtyuka_PoundBreaks(BgGanonOtyuka* this, PlayState* play) {
+    Player* player = GET_PLAYER(play);
+    Vec3f* tile = &this->dyna.actor.world.pos;
+
+    if ((u32)(play->gameplayFrames - gGdfPoundFrame) > 1) {
+        return false;
+    }
+    if (GdfTune("tower.pound_breaks", 1.0f) == 0.0f) {
+        return false;
+    }
+    if (fabsf(tile->y - gGdfPoundPos.y) > 120.0f) {
+        return false;
+    }
+    if ((SQ(tile->x - player->actor.world.pos.x) + SQ(tile->z - player->actor.world.pos.z)) <
+        SQ(GdfTune("tower.pound_keep_under", 90.0f))) {
+        return false; // (his own footing stays)
+    }
+    return (SQ(tile->x - gGdfPoundPos.x) + SQ(tile->z - gGdfPoundPos.z)) <
+           SQ(GdfTune("tower.pound_break_radius", 220.0f));
+}
+
 void BgGanonOtyuka_WaitToFall(BgGanonOtyuka* this, PlayState* play) {
     Actor* thisx = &this->dyna.actor;
     Actor* prop;
@@ -107,7 +131,8 @@ void BgGanonOtyuka_WaitToFall(BgGanonOtyuka* this, PlayState* play) {
     Vec3f center;
     s16 i;
 
-    if (this->isFalling || ((play->actorCtx.unk_02 != 0) && (this->dyna.actor.xyzDistToPlayerSq < 4900.0f))) {
+    if (this->isFalling || ((play->actorCtx.unk_02 != 0) && (this->dyna.actor.xyzDistToPlayerSq < 4900.0f)) ||
+        BgGanonOtyuka_PoundBreaks(this, play)) {
         osSyncPrintf("OTC O 1\n");
 
         for (i = 0; i < ARRAY_COUNT(D_80876A68); i++) {

@@ -4300,12 +4300,9 @@ static void BossGanon2_Player_Update(Actor* thisx, PlayState* play) {
         CollisionCheck_SetAT(play, &play->colChkCtx, &this->playerCollider.base);
         BossGanon_Player_NoteAttackCylinder(&this->playerCollider);
     } else if (sGanonThrown >= 0) {
-        // the thrown sword: it cuts everything it passes, out and back (the first thing it strikes sends it back)
+        // the thrown sword: it cuts everything it passes, its whole course out and back
         f32 r = GdfTune("ganon.sword_throw_radius", 70.0f);
 
-        if (!sGanonSwordBack && (this->playerCollider.base.atFlags & AT_HIT)) {
-            sGanonSwordBack = true;
-        }
         this->playerCollider.base.atFlags &= ~AT_HIT;
         this->playerCollider.dim.radius = (s16)r;
         this->playerCollider.dim.height = (s16)(r * 2.0f);

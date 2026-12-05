@@ -16343,6 +16343,10 @@ void BossGanon_Player_SetupPound(BossGanon* this, PlayState* play) {
 }
 
 // Vanilla BossGanon_PoundFloor, relative to the floor under Link
+// His ground pound's last impact (Bg_Ganon_Otyuka: the tower's floor tiles round it fall; the Hero: blown back)
+Vec3f gGdfPoundPos = { 0.0f, 0.0f, 0.0f };
+u32 gGdfPoundFrame = 0xFFFF0000;
+
 void BossGanon_Player_Pound(BossGanon* this, PlayState* play) {
     Player* player = GET_PLAYER(play);
     f32 floorY = this->playerFloorY;
@@ -16406,6 +16410,10 @@ void BossGanon_Player_Pound(BossGanon* this, PlayState* play) {
                 Actor_RequestQuakeAndRumble(&this->actor, play, 0xA, 0x14);
                 this->unk_19C = 35;
                 BossGanon_Player_Say(&this->actor, NA_SE_EN_GANON_HIT_GND_IMP);
+                // (where and when it struck: the tower's floor gives way round it, the Hero is blown back)
+                gGdfPoundPos = this->actor.world.pos;
+                gGdfPoundPos.y = floorY;
+                gGdfPoundFrame = play->gameplayFrames;
                 this->handLightBallScale = 0.0f;
                 sp60 = this->unk_260;
                 sp60.y = floorY;
@@ -19734,10 +19742,8 @@ void BossGanon_Player_TridentThrow(BossGanon* this, PlayState* play) {
     this->collider.dim.pos.y = (s16)(sGdfTridentPos.y - GDF_TRIDENT_HIT_RADIUS);
     this->collider.dim.pos.z = (s16)sGdfTridentPos.z;
     BossGanon_Player_SetAT(this, play);
-    if ((sGdfTridentState == GDF_TRIDENT_OUT) && (this->collider.base.atFlags & AT_HIT)) {
-        this->collider.base.atFlags &= ~AT_HIT;
-        sGdfTridentState = GDF_TRIDENT_RETURNING; // the first thing it strikes sends it back
-    }
+    // (striking something doesn't turn it back: it flies its whole course, out and back)
+    this->collider.base.atFlags &= ~AT_HIT;
 }
 
 // ---- Grabbing by the throat (D-Pad Down) ----

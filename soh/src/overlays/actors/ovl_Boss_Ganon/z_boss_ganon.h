@@ -260,6 +260,8 @@ s32 BossGanon_Player_MeleeAttacking(void);
 Actor* BossGanon_Player_Actor(void);
 s32 BossGanon_Player_BladeSwinging(void);
 s32 BossGanon_Player_SuperArmored(void);
+extern Vec3f gGdfPoundPos; // his ground pound's last impact, and its frame (play->gameplayFrames)
+extern u32 gGdfPoundFrame;
 void BossGanon_Player_Clash(PlayState* play);
 f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
 f32 BossGanon_Player_CrackDarkAura(PlayState* play, f32 amount);

@@ -56,6 +56,8 @@ s32 BossGanon_Player_InDarkAura(void);
 s32 BossGanon_Player_MeleeAttacking(void);
 s32 BossGanon_Player_BladeSwinging(void);
 void BossGanon_Player_Clash(PlayState* play);
+extern Vec3f gGdfPoundPos;
+extern u32 gGdfPoundFrame;
 Actor* BossGanon_Player_Actor(void);
 f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
 f32 BossGanon_Player_CrackDarkAura(PlayState* play, f32 amount);
@@ -80,7 +82,7 @@ namespace {
 enum HeroAct : u8 { HA_NONE, HA_BOW, HA_BOMB, HA_DIN, HA_NAYRU, HA_DRINK, HA_RUSH, HA_BEAM, HA_HOOK,
                     // the Legendary Hero's own (phase 2)
                     HA_ASTRA, HA_AETHER, HA_BIND, HA_FLY, HA_CHUS, HA_HAMMER,
-                    HA_HELM, HA_BACKSLICE, HA_MORTAL, HA_FLURRY, HA_TAUNT };
+                    HA_HELM, HA_BACKSLICE, HA_MORTAL, HA_FLURRY, HA_TAUNT, HA_CLIMB };
 
 #define HERO_ARROWS 8
 
@@ -157,6 +159,7 @@ struct HeroState {
     // the duel: frames to the next clash, of the recoil from one, of his shield held up to a swing
     s16 clashCd = 0, recoil = 0, guardT = 0;
     bool tauntNext = false; // (Ganondorf tumbled out of the air by his flight: the taunt once he's down)
+    f32 topY = -99999.0f;   // Ganondorf's Tower: the floor's height (the highest he's stood on there)
 };
 HeroState sH;
 
@@ -1135,6 +1138,7 @@ void ClearProjectiles() {
     }
     sH.chuPillarT = 0;
     sH.slowT = 0;
+    sH.topY = -99999.0f;
 }
 
 void Blast(PlayState* play, Vec3f at, s16 scale) {
@@ -2059,6 +2063,114 @@ void TauntPose(Player* hero) {
     *hand += wag;
 }
 
+// ---- Ganondorf's Tower: the floor given way under him ----
+// The middle of the tower's floor, its pillar: where its tiles (Bg_Ganon_Otyuka) are gathered round
+Vec3f TowerMiddle(PlayState* play) {
+    Vec3f sum = { 0.0f, 0.0f, 0.0f };
+    s32 n = 0;
+
+    for (Actor* a = play->actorCtx.actorLists[ACTORCAT_PROP].head; a != nullptr; a = a->next) {
+        if (a->id == ACTOR_BG_GANON_OTYUKA) {
+            sum.x += a->home.pos.x;
+            sum.z += a->home.pos.z;
+            n++;
+        }
+    }
+    if (n > 0) {
+        sum.x /= (f32)n;
+        sum.z /= (f32)n;
+    }
+    return sum;
+}
+
+// Fallen through to the floor below: across to the middle pillar, up its side hand over hand, and over its top
+void RunClimb(PlayState* play, Player* hero, s16 t) {
+    Vec3f* pos = &hero->actor.world.pos;
+    f32 r = GdfTune("tower.pillar_radius", 150.0f);
+
+    if (t == 0) {
+        sH.to = TowerMiddle(play);
+        sH.lunge = 0; // 0 to the pillar, 1 up it, 2 over the top
+        Anim(play, hero, gPlayerAnim_link_normal_run, true, -4.0f);
+    }
+    s16 toMiddle = Math_Vec3f_Yaw(pos, &sH.to);
+    f32 d = Math_Vec3f_DistXZ(pos, &sH.to);
+
+    hero->actor.velocity.y = 0.0f;
+    switch (sH.lunge) {
+        case 0: { // across to its foot
+            f32 step = MIN(GdfTune("tower.climb_run", 9.0f), MAX(d - r, 0.0f));
+
+            pos->x += Math_SinS(toMiddle) * step;
+            pos->z += Math_CosS(toMiddle) * step;
+            hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = toMiddle;
+            if ((d - r < 4.0f) || (t > 200)) {
+                sH.lunge = 1;
+                sH.artY = pos->y;
+                Anim(play, hero, gPlayerAnim_link_normal_Fclimb_startA, false, -4.0f);
+                Audio_PlayActorSound2(&hero->actor, NA_SE_PL_CLIMB_CLIFF);
+            }
+            break;
+        }
+        case 1: // up its side, hand over hand
+            hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = toMiddle;
+            pos->y += GdfTune("tower.climb_speed", 5.0f);
+            if ((t % 12) == 0) {
+                Anim(play, hero, ((t / 12) % 2) ? gPlayerAnim_link_normal_Fclimb_upL : gPlayerAnim_link_normal_Fclimb_upR,
+                     false, -3.0f);
+                Audio_PlayActorSound2(&hero->actor, NA_SE_PL_CLIMB_CLIFF);
+            }
+            if (pos->y >= sH.topY - 45.0f) {
+                sH.lunge = 2;
+                sH.from = *pos;
+                sH.beamRoll = 0.0f;
+                Anim(play, hero, gPlayerAnim_link_normal_jump_climb_up, false, -2.0f);
+            }
+            break;
+        default: { // over its top, and on his feet
+            f32 u = MIN(sH.beamRoll / 12.0f, 1.0f);
+            Vec3f top = { sH.to.x - Math_SinS(toMiddle) * -0.0f, sH.topY, sH.to.z };
+            f32 in = r - GdfTune("tower.climb_over", 50.0f);
+            Vec3f land = { sH.to.x - Math_SinS(toMiddle) * in, sH.topY, sH.to.z - Math_CosS(toMiddle) * in };
+
+            (void)top;
+            sH.beamRoll += 1.0f;
+            pos->x = sH.from.x + (land.x - sH.from.x) * u;
+            pos->z = sH.from.z + (land.z - sH.from.z) * u;
+            pos->y = sH.from.y + (land.y - sH.from.y) * u;
+            if (sH.beamRoll > 16.0f) {
+                ToFloor(play, hero);
+                EndAct(play, hero);
+            }
+            break;
+        }
+    }
+    hero->actor.prevPos = *pos;
+}
+
+// His ground pound: the Hero, near it on his feet, blown back off them (further than a plain hurt) and down
+void PoundBlow(PlayState* play, Player* hero) {
+    static u32 sSeen = 0;
+
+    if ((gGdfPoundFrame == sSeen) || ((u32)(play->gameplayFrames - gGdfPoundFrame) > 1)) {
+        return;
+    }
+    sSeen = gGdfPoundFrame;
+    if ((Math_Vec3f_DistXZ(&hero->actor.world.pos, &gGdfPoundPos) > GdfTune("tower.pound_blast", 280.0f)) ||
+        (fabsf(hero->actor.world.pos.y - gGdfPoundPos.y) > 80.0f) || (sH.lightAura > 0) || (sH.fallenT > 0) ||
+        (sH.act == HA_FLURRY) || (sH.act == HA_HELM) || (sH.act == HA_BACKSLICE) || (sH.act == HA_FLY)) {
+        return;
+    }
+    if (sH.act != HA_NONE) {
+        EndAct(play, hero);
+    }
+    hero->knockbackType = PLAYER_KNOCKBACK_LARGE;
+    hero->knockbackRot = Math_Vec3f_Yaw(&gGdfPoundPos, &hero->actor.world.pos);
+    hero->knockbackSpeed = GdfTune("tower.pound_knock_speed", 20.0f);
+    hero->knockbackYVelocity = GdfTune("tower.pound_knock_up", 14.0f);
+    hero->knockbackDamage = (u8)Tune("tower.pound_damage", 4.0f, 0, 255);
+}
+
 void RunAct(PlayState* play, Player* hero, Input* input) {
     Player* player = GET_PLAYER(play);
     s16 t = sH.t++;
@@ -2208,6 +2320,9 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
             break;
         case HA_TAUNT:
             RunTaunt(play, hero, t);
+            break;
+        case HA_CLIMB:
+            RunClimb(play, hero, t);
             break;
         case HA_AETHER:
             RunAether(play, hero, t);
@@ -4037,10 +4152,24 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
         sH.shockT--;
     }
     // Never lost over the edge: on his feet, where he stands is noted; fallen far below it, he's put back (in a flash)
-    if ((hero->actor.bgCheckFlags & BGCHECKFLAG_GROUND) && (hero->actor.floorHeight > (BGCHECK_Y_MIN + 1.0f))) {
+    bool tower = (play->sceneNum == SCENE_GANONDORF_BOSS);
+    bool grounded = (hero->actor.bgCheckFlags & BGCHECKFLAG_GROUND) && (hero->actor.floorHeight > (BGCHECK_Y_MIN + 1.0f));
+
+    if (tower && grounded && (sH.act != HA_CLIMB)) {
+        // (the tower's floor: the highest he's stood on; fallen through it to the floor below, he climbs back up the
+        // middle pillar)
+        if (hero->actor.world.pos.y > sH.topY) {
+            sH.topY = hero->actor.world.pos.y;
+        } else if ((hero->actor.world.pos.y < sH.topY - GdfTune("tower.fall_drop", 150.0f)) && (sH.act == HA_NONE) &&
+                   (sH.fallenT == 0) && (hero->knockbackType == 0) && Tune("tower.climb", 1.0f, 0, 1)) {
+            StartAct(play, hero, HA_CLIMB);
+        }
+    }
+    if (grounded) {
         sH.safe = hero->actor.world.pos;
         sH.safeOk = true;
-    } else if (sH.safeOk && (sH.act != HA_HOOK) &&
+    } else if (sH.safeOk && (sH.act != HA_HOOK) && (sH.act != HA_CLIMB) &&
+               !(tower && (hero->actor.world.pos.y > sH.topY - GdfTune("tower.abyss", 1500.0f))) &&
                (hero->actor.world.pos.y < sH.safe.y - GdfTune("hero.rescue_drop", 300.0f))) {
         Vec3f at = sH.safe;
 
@@ -4065,6 +4194,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     LightAura(play, hero);
     FlurrySlow(play);
     Duel(play, hero);
+    PoundBlow(play, hero);
     if ((sH.flurryCd > 0) && (sH.act == HA_NONE)) {
         sH.flurryCd--;
     }
