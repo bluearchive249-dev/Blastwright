@@ -22,6 +22,7 @@ static void BossGanon2_PlayActorSfx(Actor* actor, u16 sfxId) {
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 #include "soh/Enhancements/savestate_serialize.h"
 #include "soh/Enhancements/ExtraModes/PlayAsGanondorf.h"
+#include "soh/Enhancements/ExtraModes/GanondorfTuning.h"
 #include "overlays/actors/ovl_Boss_Ganon/z_boss_ganon.h"
 
 #include <string.h>
@@ -2790,6 +2791,20 @@ void func_8090464C(BossGanon2* this, PlayState* play) {
     }
 }
 
+// SoH: "Play as Ganondorf", Ganon's sword throw (C-Right): one of his two great swords flung spinning at his target
+// (or straight ahead), and back to his hand, as Ganondorf throws his trident. Its limb: 7 his left, 13 his right
+static s8 sGanonThrown = -1; // the sword's limb while it's out, -1 none
+static Vec3f sGanonSwordPos;
+static Vec3f sGanonSwordVel;
+static s16 sGanonSwordSpin = 0;
+static u8 sGanonSwordBack = false;
+static s16 sGanonSwordTimer = 0;
+static f32 sGanonSwordTravel = 0.0f;
+static Actor* sGanonSwordTarget = NULL;
+static Vec3f sGanonHand[2];     // where each sword's grip is as he's drawn (7, 13)
+static Gfx* sGanonSwordDL[2];   // and its model
+static u8 sGanonHandSeen = false;
+
 s32 BossGanon2_OverrideLimbDraw(PlayState* play, s32 limbIndex, Gfx** dList, Vec3f* pos, Vec3s* rot, void* thisx) {
     s32 pad;
     BossGanon2* this = (BossGanon2*)thisx;
@@ -2856,11 +2871,22 @@ void BossGanon2_PostLimbDraw(PlayState* play, s32 limbIndex, Gfx** dList, Vec3s*
     }
 
     if ((limbIndex == 7) || (limbIndex == 13)) {
-        Matrix_Push();
-        Matrix_Scale(this->unk_224, this->unk_224, this->unk_224, MTXMODE_APPLY);
-        gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
-        gSPDisplayList(POLY_OPA_DISP++, *dList);
-        Matrix_Pop();
+        s32 k = (limbIndex == 7) ? 0 : 1;
+
+        if (this->actor.params == GANON2_PARAMS_PLAYER) {
+            // (the player's Ganon: where each grip is and its sword's model, for the throw; the thrown one not drawn
+            // in his hand)
+            Matrix_MultVec3f(&D_80906D60, &sGanonHand[k]);
+            sGanonSwordDL[k] = *dList;
+            sGanonHandSeen = true;
+        }
+        if ((this->actor.params != GANON2_PARAMS_PLAYER) || (sGanonThrown != limbIndex)) {
+            Matrix_Push();
+            Matrix_Scale(this->unk_224, this->unk_224, this->unk_224, MTXMODE_APPLY);
+            gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+            gSPDisplayList(POLY_OPA_DISP++, *dList);
+            Matrix_Pop();
+        }
     } else if ((limbIndex == 33) || (limbIndex == 34)) {
         Matrix_Push();
         Matrix_Scale(this->unk_228, this->unk_228, this->unk_228, MTXMODE_APPLY);
@@ -3431,6 +3457,7 @@ static void BossGanon2_Player_Swing(BossGanon2* this, PlayState* play);
 static void BossGanon2_Player_Stomp(BossGanon2* this, PlayState* play);
 static void BossGanon2_Player_Charge(BossGanon2* this, PlayState* play);
 static void BossGanon2_Player_Roar(BossGanon2* this, PlayState* play);
+static void BossGanon2_Player_SwordThrow(BossGanon2* this, PlayState* play);
 static void BossGanon2_Player_Hurt(BossGanon2* this, PlayState* play);
 static void BossGanon2_Player_Downed(BossGanon2* this, PlayState* play);
 static void BossGanon2_Player_Revert(BossGanon2* this, PlayState* play);
@@ -3519,6 +3546,9 @@ static void BossGanon2_Player_Init(BossGanon2* this, PlayState* play) {
     Actor* thisx = &this->actor;
     Player* player = GET_PLAYER(play);
     u8 skipTransformation = thisx->home.rot.z != 0;
+
+    sGanonThrown = -1;
+    sGanonHandSeen = false;
 
     thisx->flags &= ~(ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_HOSTILE);
     thisx->flags |= ACTOR_FLAG_UPDATE_DURING_OCARINA;
@@ -3762,6 +3792,108 @@ static void BossGanon2_Player_SetupRoar(BossGanon2* this, PlayState* play) {
     this->actionFunc = BossGanon2_Player_Roar;
 }
 
+// The sword throw: his swing, the sword let go at its height
+static void BossGanon2_Player_SetupSwordThrow(BossGanon2* this, PlayState* play) {
+    BossGanon2_Player_SetupSwing(this, play);
+    this->actionFunc = BossGanon2_Player_SwordThrow;
+    Audio_PlayActorSound2(&this->actor, NA_SE_EN_MGANON_ROAR);
+}
+
+static void BossGanon2_Player_SwordThrow(BossGanon2* this, PlayState* play) {
+    Player* player = GET_PLAYER(play);
+
+    SkelAnime_Update(&this->skelAnime);
+    if (Animation_OnFrame(&this->skelAnime, this->unk_198) && (sGanonThrown < 0) && sGanonHandSeen) {
+        s32 k = (this->unk_311 == 0) ? 0 : 1;
+        f32 speed = GdfTune("ganon.sword_throw_speed", 30.0f);
+
+        sGanonThrown = (k == 0) ? 7 : 13;
+        sGanonSwordPos = sGanonHand[k];
+        sGanonSwordVel.x = Math_SinS(this->actor.shape.rot.y) * speed;
+        sGanonSwordVel.y = 0.0f;
+        sGanonSwordVel.z = Math_CosS(this->actor.shape.rot.y) * speed;
+        sGanonSwordBack = false;
+        sGanonSwordTimer = 0;
+        sGanonSwordTravel = 0.0f;
+        sGanonSwordTarget =
+            ((player->focusActor != NULL) && (player->focusActor != &player->actor)) ? player->focusActor : NULL;
+        Audio_PlayActorSound2(&this->actor, NA_SE_EN_MGANON_SWORD);
+        Audio_PlayActorSound2(&this->actor, NA_SE_IT_BOOMERANG_THROW);
+    }
+    if (Animation_OnFrame(&this->skelAnime, this->unk_194)) {
+        this->unk_311 = 1 - this->unk_311;
+        BossGanon2_Player_SetupMove(this, play);
+    }
+}
+
+// The thrown sword's flight: out (after his target if he has one), then back to his hand, cutting all it passes
+static void BossGanon2_Player_UpdateThrownSword(BossGanon2* this, PlayState* play) {
+    Vec3f prev = sGanonSwordPos;
+    Vec3f aim;
+    Vec3f hit;
+    CollisionPoly* poly;
+    s32 bgId;
+    f32 dist;
+    f32 speed = GdfTune("ganon.sword_throw_speed", 30.0f);
+    s32 k = (sGanonThrown == 7) ? 0 : 1;
+
+    if (sGanonThrown < 0) {
+        return;
+    }
+    sGanonSwordTimer++;
+    sGanonSwordSpin += 0x2000;
+    if ((sGanonSwordTimer % 6) == 0) {
+        Audio_PlayActorSound2(&this->actor, NA_SE_IT_BOOMERANG_FLY);
+    }
+    if (!sGanonSwordBack) {
+        if ((sGanonSwordTarget != NULL) && (sGanonSwordTarget->update != NULL)) {
+            aim.x = sGanonSwordTarget->focus.pos.x - sGanonSwordPos.x;
+            aim.y = sGanonSwordTarget->focus.pos.y - sGanonSwordPos.y;
+            aim.z = sGanonSwordTarget->focus.pos.z - sGanonSwordPos.z;
+            dist = sqrtf(SQ(aim.x) + SQ(aim.y) + SQ(aim.z));
+            if (dist > 1.0f) {
+                sGanonSwordVel.x += ((aim.x / dist) * speed - sGanonSwordVel.x) * 0.3f;
+                sGanonSwordVel.y += ((aim.y / dist) * speed - sGanonSwordVel.y) * 0.3f;
+                sGanonSwordVel.z += ((aim.z / dist) * speed - sGanonSwordVel.z) * 0.3f;
+            }
+        } else {
+            sGanonSwordTarget = NULL;
+        }
+        sGanonSwordTravel += speed;
+        if ((sGanonSwordTravel > GdfTune("ganon.sword_throw_range", 1100.0f)) || (sGanonSwordTimer > 60)) {
+            sGanonSwordBack = true;
+        }
+    } else {
+        aim.x = sGanonHand[k].x - sGanonSwordPos.x;
+        aim.y = sGanonHand[k].y - sGanonSwordPos.y;
+        aim.z = sGanonHand[k].z - sGanonSwordPos.z;
+        dist = sqrtf(SQ(aim.x) + SQ(aim.y) + SQ(aim.z));
+        if ((dist < 70.0f) || (sGanonSwordTimer > 160)) {
+            // caught
+            sGanonThrown = -1;
+            Audio_StopSfxByPosAndId(&this->actor.projectedPos, NA_SE_IT_BOOMERANG_FLY);
+            Audio_PlayActorSound2(&this->actor, NA_SE_IT_SWORD_PICKOUT);
+            return;
+        }
+        speed = GdfTune("ganon.sword_return_speed", 34.0f);
+        sGanonSwordVel.x = (aim.x / dist) * speed;
+        sGanonSwordVel.y = (aim.y / dist) * speed;
+        sGanonSwordVel.z = (aim.z / dist) * speed;
+    }
+    sGanonSwordPos.x += sGanonSwordVel.x;
+    sGanonSwordPos.y += sGanonSwordVel.y;
+    sGanonSwordPos.z += sGanonSwordVel.z;
+
+    // into a wall: it glances off and comes back
+    if (!sGanonSwordBack &&
+        BgCheck_EntityLineTest1(&play->colCtx, &prev, &sGanonSwordPos, &hit, &poly, true, true, true, true, &bgId)) {
+        sGanonSwordPos = hit;
+        sGanonSwordBack = true;
+        Audio_PlayActorSound2(&this->actor, NA_SE_IT_SHIELD_REFLECT_SW);
+        EffectSsHitMark_SpawnFixedScale(play, 3, &hit);
+    }
+}
+
 static void BossGanon2_Player_Move(BossGanon2* this, PlayState* play) {
     Player* player = GET_PLAYER(play);
     Input* input = &play->state.input[0];
@@ -3797,8 +3929,13 @@ static void BossGanon2_Player_Move(BossGanon2* this, PlayState* play) {
     if (this->playerHidden || !BossGanon_Player_LinkCanAttack(play)) {
         return;
     }
+    if (sGanonThrown >= 0) {
+        return; // (a sword out: nothing till it's back in his hand)
+    }
 
-    if (CHECK_BTN_ALL(input->press.button, BTN_B)) {
+    if (CHECK_BTN_ALL(input->press.button, BTN_CRIGHT) && (GdfTune("ganon.sword_throw", 1.0f) != 0.0f)) {
+        BossGanon2_Player_SetupSwordThrow(this, play);
+    } else if (CHECK_BTN_ALL(input->press.button, BTN_B)) {
         if (CHECK_BTN_ALL(input->cur.button, BTN_R)) {
             BossGanon2_Player_SetupStomp(this, play);
         } else {
@@ -4041,7 +4178,13 @@ static void BossGanon2_Player_Update(Actor* thisx, PlayState* play) {
             }
         } else if ((player->invincibilityTimer > 0) && (this->playerPrevInvincibilityTimer <= 0) &&
                    (this->actionFunc != BossGanon2_Player_Downed)) {
-            BossGanon2_Player_SetupHurt(this, play);
+            if (PlayAsGanondorf_GanonSuperArmor(play)) {
+                // Super armour: he takes it without flinching (a red flash and his cry, and on with what he was doing)
+                this->unk_342 = 5;
+                Audio_PlayActorSound2(&this->actor, NA_SE_EN_MGANON_DAMAGE);
+            } else {
+                BossGanon2_Player_SetupHurt(this, play);
+            }
         }
     }
 
@@ -4117,6 +4260,8 @@ static void BossGanon2_Player_Update(Actor* thisx, PlayState* play) {
         thisx->focus.pos = this->unk_1B8;
     }
 
+    BossGanon2_Player_UpdateThrownSword(this, play);
+
     if (this->playerHidden) {
         return;
     }
@@ -4152,6 +4297,21 @@ static void BossGanon2_Player_Update(Actor* thisx, PlayState* play) {
         this->playerCollider.dim.pos.x = (s16)(thisx->world.pos.x + (Math_SinS(this->playerChargeYaw) * 70.0f));
         this->playerCollider.dim.pos.y = (s16)thisx->world.pos.y;
         this->playerCollider.dim.pos.z = (s16)(thisx->world.pos.z + (Math_CosS(this->playerChargeYaw) * 70.0f));
+        CollisionCheck_SetAT(play, &play->colChkCtx, &this->playerCollider.base);
+        BossGanon_Player_NoteAttackCylinder(&this->playerCollider);
+    } else if (sGanonThrown >= 0) {
+        // the thrown sword: it cuts everything it passes, out and back (the first thing it strikes sends it back)
+        f32 r = GdfTune("ganon.sword_throw_radius", 70.0f);
+
+        if (!sGanonSwordBack && (this->playerCollider.base.atFlags & AT_HIT)) {
+            sGanonSwordBack = true;
+        }
+        this->playerCollider.base.atFlags &= ~AT_HIT;
+        this->playerCollider.dim.radius = (s16)r;
+        this->playerCollider.dim.height = (s16)(r * 2.0f);
+        this->playerCollider.dim.pos.x = (s16)sGanonSwordPos.x;
+        this->playerCollider.dim.pos.y = (s16)(sGanonSwordPos.y - r);
+        this->playerCollider.dim.pos.z = (s16)sGanonSwordPos.z;
         CollisionCheck_SetAT(play, &play->colChkCtx, &this->playerCollider.base);
         BossGanon_Player_NoteAttackCylinder(&this->playerCollider);
     }
@@ -4191,6 +4351,20 @@ static void BossGanon2_Player_Draw(Actor* thisx, PlayState* play) {
         SkelAnime_DrawSkeletonOpa(play, &this->skelAnime, BossGanon2_OverrideLimbDraw, BossGanon2_PostLimbDraw,
                                   this);
         POLY_OPA_DISP = Play_SetFog(play, POLY_OPA_DISP);
+        // The thrown sword, spinning end over end about its middle
+        if ((sGanonThrown >= 0) && (sGanonSwordDL[(sGanonThrown == 7) ? 0 : 1] != NULL)) {
+            f32 sc = 0.01f * this->unk_224;
+
+            Matrix_Push();
+            Matrix_Translate(sGanonSwordPos.x, sGanonSwordPos.y, sGanonSwordPos.z, MTXMODE_NEW);
+            Matrix_RotateY(BINANG_TO_RAD(Math_Atan2S(sGanonSwordVel.z, sGanonSwordVel.x)), MTXMODE_APPLY);
+            Matrix_RotateX(BINANG_TO_RAD(sGanonSwordSpin), MTXMODE_APPLY);
+            Matrix_Scale(sc, sc, sc, MTXMODE_APPLY);
+            Matrix_Translate(0.0f, 0.0f, -GdfTune("ganon.sword_middle", 10000.0f), MTXMODE_APPLY);
+            gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+            gSPDisplayList(POLY_OPA_DISP++, sGanonSwordDL[(sGanonThrown == 7) ? 0 : 1]);
+            Matrix_Pop();
+        }
         BossGanon2_GenShadowTexture(shadowTexture, this, play);
         BossGanon2_DrawShadowTexture(shadowTexture, this, play);
     }
@@ -4351,6 +4525,8 @@ void BossGanon2_Player_UpdateGuardShield(Actor* thisx, PlayState* play) {
 // ---- Invasion mode: the player's Ganon on the others' screens ---------------------------------
 
 static void BossGanon2_Player_Forget(BossGanon2* this) {
+    sGanonThrown = -1; // (a thrown sword goes with him)
+    sGanonHandSeen = false;
     if (sNetGanon == this) {
         sNetGanon = NULL;
     }

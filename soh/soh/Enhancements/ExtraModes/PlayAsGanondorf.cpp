@@ -693,6 +693,22 @@ static void PlayAsGanondorf_OnPlayerUpdate() {
     UpdateCapeShield(play, player, dorf);
     UpdateWaterBoots(play, player, ShouldHideLink(play, player));
 
+    // Struck: a longer breather than Link's own before anything can hurt him again ("ganondorf.hit_iframes", frames;
+    // Ganon's form too)
+    {
+        static s16 sPrevHealth = -1;
+        s16 hp = gSaveContext.health;
+
+        if ((sPrevHealth >= 0) && (hp < sPrevHealth) && (hp > 0)) {
+            s8 want = (s8)CLAMP(GdfTune("ganondorf.hit_iframes", 40.0f), 0.0f, 120.0f);
+
+            if (player->invincibilityTimer < want) {
+                player->invincibilityTimer = want;
+            }
+        }
+        sPrevHealth = hp;
+    }
+
     SetLinkShadowHidden(player, ShouldHideLinkModel(play, player));
 }
 
@@ -1100,6 +1116,16 @@ extern "C" s32 PlayAsGanondorf_AdjustCutsceneView(Camera* camera, Vec3f* eye, Ve
 }
 
 // Z-targeting: how much further back the camera sits while he's out (Link's own distances only fit Link)
+extern "C" s32 PlayAsGanondorf_GanonSuperArmor(PlayState* play) {
+    Actor* ganon = (play != NULL) ? (Actor*)FindPlayerGanon(play) : NULL;
+
+    if ((ganon == NULL) && (play != NULL) && BossGanon_Player_SuperArmored()) {
+        return true; // (Ganondorf himself, in his magic or his trident's spin)
+    }
+    return (ganon != NULL) && (GdfTune("ganon.super_armor", 1.0f) != 0.0f) && BossGanon2_Player_IsGanonForm(ganon) &&
+           !BossGanon2_Player_IsReverting(ganon);
+}
+
 extern "C" f32 PlayAsGanondorf_TargetCameraScale(Player* player) {
     if ((gPlayState == NULL) || !ShouldHideLink(gPlayState, player)) {
         return 1.0f;

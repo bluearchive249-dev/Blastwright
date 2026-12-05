@@ -54,6 +54,8 @@ void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper);
 void BossGanon_Player_StartTumble(s16 frames);
 s32 BossGanon_Player_InDarkAura(void);
 s32 BossGanon_Player_MeleeAttacking(void);
+s32 BossGanon_Player_BladeSwinging(void);
+void BossGanon_Player_Clash(PlayState* play);
 Actor* BossGanon_Player_Actor(void);
 f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
 f32 BossGanon_Player_CrackDarkAura(PlayState* play, f32 amount);
@@ -78,7 +80,7 @@ namespace {
 enum HeroAct : u8 { HA_NONE, HA_BOW, HA_BOMB, HA_DIN, HA_NAYRU, HA_DRINK, HA_RUSH, HA_BEAM, HA_HOOK,
                     // the Legendary Hero's own (phase 2)
                     HA_ASTRA, HA_AETHER, HA_BIND, HA_FLY, HA_CHUS, HA_HAMMER,
-                    HA_HELM, HA_BACKSLICE, HA_MORTAL, HA_FLURRY };
+                    HA_HELM, HA_BACKSLICE, HA_MORTAL, HA_FLURRY, HA_TAUNT };
 
 #define HERO_ARROWS 8
 
@@ -152,6 +154,9 @@ struct HeroState {
     // Flurry Rush: frames of the world slowed, his wait to the next, and whether Ganondorf was swinging last frame
     s16 slowT = 0, flurryCd = 0;
     bool foeSwung = false;
+    // the duel: frames to the next clash, of the recoil from one, of his shield held up to a swing
+    s16 clashCd = 0, recoil = 0, guardT = 0;
+    bool tauntNext = false; // (Ganondorf tumbled out of the air by his flight: the taunt once he's down)
 };
 HeroState sH;
 
@@ -1000,6 +1005,10 @@ void RunFly(PlayState* play, Player* hero, s16 t) {
             Anim(play, hero, gPlayerAnim_link_fighter_wait_long, true, -6.0f);
             sH.flyCd = (s16)Tune("hero.fly_wait", 30.0f, 0, 600);
             EndAct(play, hero);
+            if (sH.tauntNext) {
+                sH.tauntNext = false;
+                StartAct(play, hero, HA_TAUNT); // ("Ah ah ah.")
+            }
         } else if (floorY <= BGCHECK_Y_MIN + 1.0f) {
             // (over nothing: back over the floor first)
             Vec3f home = { 0.0f, pos->y, 0.0f };
@@ -1079,6 +1088,7 @@ void RunFly(PlayState* play, Player* hero, s16 t) {
                         Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
                         LightRing(play, at, 255, 230, 120, 14, 40, 12);
                         sH.flyDown = true;
+                        sH.tauntNext = Tune("hero.taunt", 1.0f, 0, 1) != 0;
                     }
                 }
             }
@@ -1907,6 +1917,148 @@ void FlurrySlow(PlayState* play) {
     }
 }
 
+// ---- The duel: Master Sword against Ganondorf's sword or trident, as Link fences Dark Link ----
+// Both swinging at once, facing each other, up close: the blades meet. Sparks and a ring of steel, both thrown back a
+// step, neither hurt; then the Hero is straight back in with a counter. And now and then, Ganondorf's swing coming,
+// he takes it on his Mirror Shield instead and answers the moment it's spent
+void Duel(PlayState* play, Player* hero) {
+    Player* player = GET_PLAYER(play);
+
+    if (sH.clashCd > 0) {
+        sH.clashCd--;
+    }
+    // the recoil: both pushed apart a little each frame
+    if (sH.recoil > 0) {
+        s16 away = Math_Vec3f_Yaw(&player->actor.world.pos, &hero->actor.world.pos);
+        f32 push = GdfTune("duel.recoil_push", 6.0f);
+        Vec3f h = { hero->actor.world.pos.x + Math_SinS(away) * push, hero->actor.world.pos.y,
+                    hero->actor.world.pos.z + Math_CosS(away) * push };
+        Vec3f g = { player->actor.world.pos.x - Math_SinS(away) * push, player->actor.world.pos.y,
+                    player->actor.world.pos.z - Math_CosS(away) * push };
+
+        sH.recoil--;
+        if (FloorAt(play, h, hero->actor.world.pos.y)) {
+            hero->actor.world.pos.x = h.x;
+            hero->actor.world.pos.z = h.z;
+        }
+        if (!GanondorfAloft() && FloorAt(play, g, player->actor.world.pos.y)) {
+            player->actor.world.pos.x = g.x;
+            player->actor.world.pos.z = g.z;
+        }
+    }
+    if (!Tune("duel.on", 1.0f, 0, 1) || (sH.clashCd > 0) || (sH.act != HA_NONE) || (sH.fallenT > 0)) {
+        return;
+    }
+    // both blades out and swinging, face to face, in reach of each other
+    if (!BossGanon_Player_BladeSwinging() || (hero->meleeWeaponState == 0) || GanondorfAloft()) {
+        return;
+    }
+    f32 d = hero->actor.xzDistToPlayer;
+    s16 heroFace = (s16)(hero->actor.yawTowardsPlayer - hero->actor.shape.rot.y);
+    s16 foeFace = (s16)(Math_Vec3f_Yaw(&player->actor.world.pos, &hero->actor.world.pos) - player->actor.shape.rot.y);
+
+    if ((d > GdfTune("duel.clash_range", 170.0f)) || (ABS(heroFace) > 0x3000) || (ABS(foeFace) > 0x3000)) {
+        return;
+    }
+    {
+        Vec3f mid = { (hero->actor.world.pos.x + player->actor.world.pos.x) * 0.5f,
+                      hero->actor.world.pos.y + GdfTune("duel.clash_height", 55.0f),
+                      (hero->actor.world.pos.z + player->actor.world.pos.z) * 0.5f };
+
+        BossGanon_Player_Clash(play);
+        hero->meleeWeaponState = 0;
+        hero->invincibilityTimer = -12;  // (neither hurt by the exchange; no flashing)
+        player->invincibilityTimer = -12;
+        EffectSsHitMark_SpawnFixedScale(play, 3, &mid); // (the metal sparks)
+        EffectSsHitMark_SpawnFixedScale(play, 0, &mid);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_STRIKE_HARD);
+        Audio_PlayActorSound2(&player->actor, NA_SE_IT_SHIELD_REFLECT_SW);
+        Sparkles(play, &mid, 8, 255, 255, 230);
+        LightRing(play, mid, 255, 245, 200, 8, 24, 8);
+        Anim(play, hero, gPlayerAnim_link_anchor_defense_long_hitL, false, -2.0f);
+        sH.recoil = (s16)Tune("duel.recoil_frames", 6.0f, 0, 60);
+        sH.clashCd = (s16)Tune("duel.clash_wait", 20.0f, 0, 600);
+        // (and straight back in: his counter)
+        if (Rand_ZeroOne() < GdfTune("duel.counter_chance", 0.7f)) {
+            sH.melee = 1;
+            sH.meleeT = 0;
+            sH.nextSwing = (s16)(sH.recoil + 2);
+            sH.combo = (s16)(2 + (s32)Rand_ZeroFloat(1.99f));
+        }
+    }
+}
+
+// Ganondorf's swing coming at him: now and then the Hero raises his Mirror Shield to it (the Flurry Rush aside)
+void DuelGuard(Player* hero) {
+    if (!Tune("duel.on", 1.0f, 0, 1) || (sH.act != HA_NONE) || (hero->meleeWeaponState != 0) || GanondorfAloft() ||
+        (hero->actor.xzDistToPlayer > GdfTune("duel.guard_range", 200.0f)) ||
+        (Rand_ZeroOne() >= GdfTune("duel.guard_chance", 0.4f))) {
+        return;
+    }
+    sH.guardT = (s16)Tune("duel.guard_frames", 16.0f, 1, 120);
+}
+
+// After his flight has tumbled Ganondorf out of the air: he stands before him, shaking his head slowly and wagging a
+// raised hand at him. "Ah ah ah. No more of that."
+void RunTaunt(PlayState* play, Player* hero, s16 t) {
+    Player* player = GET_PLAYER(play);
+    s16 move = 10;
+
+    if (t == 0) {
+        s16 front = player->actor.shape.rot.y;
+        f32 r = GdfTune("hero.taunt_distance", 130.0f);
+        Vec3f want = { player->actor.world.pos.x + Math_SinS(front) * r, hero->actor.world.pos.y,
+                       player->actor.world.pos.z + Math_CosS(front) * r };
+
+        sH.from = hero->actor.world.pos;
+        sH.to = FloorAt(play, want, hero->actor.world.pos.y) ? want : hero->actor.world.pos;
+        hero->itemAction = hero->heldItemAction = PLAYER_IA_NONE;
+        Player_SetModelGroup(hero, PLAYER_MODELGROUP_DEFAULT); // (the sword away: he doesn't need it for this)
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_PUTAWAY);
+    }
+    if (t <= move) {
+        f32 u = (f32)t / move;
+
+        hero->actor.world.pos.x = sH.from.x + (sH.to.x - sH.from.x) * u;
+        hero->actor.world.pos.z = sH.from.z + (sH.to.z - sH.from.z) * u;
+        if ((t % 2) == 0) {
+            Vec3f at = hero->actor.world.pos;
+            Sparkles(play, &at, 1, 255, 240, 170);
+        }
+        if (t == move) {
+            Anim(play, hero, gPlayerAnim_link_demo_look_hand_wait, true, -8.0f);
+        }
+    }
+    hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = hero->actor.yawTowardsPlayer;
+    if (t > move + (s16)Tune("hero.taunt_frames", 50.0f, 1, 600)) {
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_PICKOUT);
+        EndAct(play, hero);
+    }
+}
+
+// The taunt's head shake and hand wag, over the pose (after the game has set his joints for the frame)
+void TauntPose(Player* hero) {
+    if ((sH.act != HA_TAUNT) || (sH.t <= 12)) {
+        return;
+    }
+    s32 t = sH.t;
+    Vec3s* joints = hero->skelAnime.jointTable;
+    s16 shake = (s16)(Math_SinS((s16)(t * (s32)Tune("hero.taunt_head_speed", 1400.0f, 0, 0x8000))) *
+                      GdfTune("hero.taunt_head_amount", 5000.0f));
+    s16 wag = (s16)(Math_SinS((s16)(t * (s32)Tune("hero.taunt_wag_speed", 5000.0f, 0, 0x8000))) *
+                    GdfTune("hero.taunt_wag_amount", 4000.0f));
+    s32 headAxis = (s32)Tune("hero.taunt_head_axis", 0.0f, 0, 2);
+    s32 wagAxis = (s32)Tune("hero.taunt_wag_axis", 2.0f, 0, 2);
+    s32 wagLimb = (s32)Tune("hero.taunt_wag_limb", (f32)PLAYER_LIMB_L_HAND, 1, PLAYER_LIMB_MAX - 1);
+    s16* head = (headAxis == 0) ? &joints[PLAYER_LIMB_HEAD].x
+                : (headAxis == 1) ? &joints[PLAYER_LIMB_HEAD].y
+                                  : &joints[PLAYER_LIMB_HEAD].z;
+    s16* hand = (wagAxis == 0) ? &joints[wagLimb].x : (wagAxis == 1) ? &joints[wagLimb].y : &joints[wagLimb].z;
+
+    *head += shake;
+    *hand += wag;
+}
+
 void RunAct(PlayState* play, Player* hero, Input* input) {
     Player* player = GET_PLAYER(play);
     s16 t = sH.t++;
@@ -2053,6 +2205,9 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
             break;
         case HA_FLURRY:
             RunFlurry(play, hero, t);
+            break;
+        case HA_TAUNT:
+            RunTaunt(play, hero, t);
             break;
         case HA_AETHER:
             RunAether(play, hero, t);
@@ -3504,6 +3659,7 @@ extern "C" void GdfHero_AfterUpdate(Player* hero, PlayState* play) {
         return;
     }
     GdfHero_KeepCape(hero, play);
+    TauntPose(hero);
 
     // He floats: borrowed from Ganondorf, a hand's breadth over the floor with a slow bob; and he's really up there:
     // his body's hitbox and where he's targeted rise with him (his sword's and shield's follow his model as it's drawn)
@@ -3908,6 +4064,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     }
     LightAura(play, hero);
     FlurrySlow(play);
+    Duel(play, hero);
     if ((sH.flurryCd > 0) && (sH.act == HA_NONE)) {
         sH.flurryCd--;
     }
@@ -3949,6 +4106,8 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
             }
             sH.flurryCd = (s16)Tune("hero.flurry_wait", 120.0f, 0, 5000);
             StartAct(play, hero, HA_FLURRY);
+        } else if (swing && !sH.foeSwung && attacking) {
+            DuelGuard(hero);
         }
         sH.foeSwung = swing;
     }
@@ -4123,6 +4282,23 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
             input->press.button = 0;
         }
         hero->actor.shape.rot.y = hero->actor.yawTowardsPlayer;
+        if ((sH.guardT > 0) && (sH.spin == 0)) {
+            // his Mirror Shield up to Ganondorf's swing; the moment it's spent, his answer
+            input->cur.button = BTN_Z | BTN_R;
+            input->press.button = 0;
+            input->cur.stick_x = input->cur.stick_y = 0;
+            PadUtils_UpdateRelXY(input);
+            sH.guardT--;
+            if ((sH.guardT == 0) || !BossGanon_Player_BladeSwinging()) {
+                sH.guardT = 0;
+                sH.melee = 1;
+                sH.meleeT = 0;
+                sH.nextSwing = 2;
+                sH.combo = (s16)(2 + (s32)Rand_ZeroFloat(1.99f));
+            }
+            SwordArts(play, hero, input, ready);
+            return;
+        }
         if (sH.spin == 0) {
             switch (sH.melee) {
                 case 0: // in

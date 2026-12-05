@@ -4654,6 +4654,11 @@ void func_80837C0C(PlayState* play, Player* this, s32 damageResponseType, f32 sp
 
     Player_SetIntangibility(this, invincibilityTimer);
 
+    // SoH: Play as Ganondorf: Ganon's super armour (the blow lands; he isn't staggered or knocked about by it)
+    if ((this->actor.category == ACTORCAT_PLAYER) && PlayAsGanondorf_GanonSuperArmor(play)) {
+        return;
+    }
+
     if (damageResponseType == PLAYER_HIT_RESPONSE_FROZEN) {
         Player_SetupAction(play, this, Player_Action_8084FB10, 0);
 

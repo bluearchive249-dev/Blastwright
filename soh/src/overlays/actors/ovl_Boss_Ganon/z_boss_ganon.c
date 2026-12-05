@@ -10185,6 +10185,38 @@ s32 BossGanon_Player_InStance(void) {
     return sPlayerSwordState != GDF_SWORD_OFF;
 }
 
+// His sword or trident swinging (a cut or its dash): what the Hero's Master Sword can meet in a duel
+s32 BossGanon_Player_BladeSwinging(void) {
+    BossGanon* this = sPlayerGanondorf;
+
+    return (this != NULL) &&
+           ((this->actionFunc == BossGanon_Player_SwordAttack) || (this->actionFunc == BossGanon_Player_SwordDash));
+}
+
+// Super armour ("ganondorf.super_armor"): readying and throwing his ball of magic (B), and spinning his trident up
+// for the throw (C-Right): struck then, he takes the blow without flinching out of it
+s32 BossGanon_Player_SuperArmored(void) {
+    BossGanon* this = sPlayerGanondorf;
+
+    return (this != NULL) && (GdfTune("ganondorf.super_armor", 1.0f) != 0.0f) &&
+           ((this->actionFunc == BossGanon_Player_ChargeLightBall) || (this->actionFunc == BossGanon_Player_Throw) ||
+            (this->actionFunc == BossGanon_Player_TridentSpin));
+}
+
+// The duel: the Hero's Master Sword met his blade mid-swing. The swing is knocked aside: back to his stance
+void BossGanon_Player_Clash(PlayState* play) {
+    BossGanon* this = sPlayerGanondorf;
+
+    if (!BossGanon_Player_BladeSwinging()) {
+        return;
+    }
+    if (sPlayerSwordState != GDF_SWORD_OFF) {
+        BossGanon_Player_SetupSwordIdle(this, play);
+    } else {
+        BossGanon_Player_SetupFloat(this, play);
+    }
+}
+
 
 static ColliderQuadInit sPlayerSwordQuadInit = {
     {
@@ -17424,7 +17456,13 @@ static void BossGanon_Player_Update_Impl(Actor* thisx, PlayState* play) {
     } else if ((player->invincibilityTimer > 0) && (this->playerPrevInvincibilityTimer <= 0) &&
                (this->actionFunc != BossGanon_Player_Downed) && (this->actionFunc != BossGanon_Player_LightStun) &&
                (this->actionFunc != BossGanon_Player_BallShock)) {
-        BossGanon_Player_SetupHurt(this, play);
+        if (BossGanon_Player_SuperArmored()) {
+            // super armour: the blow lands, he doesn't flinch out of his magic or his trident's spin
+            Actor_SetColorFilter(&this->actor, 0x4000, 255, 0, 8);
+            BossGanon_Player_Say(&this->actor, NA_SE_EN_GANON_DAMAGE1);
+        } else {
+            BossGanon_Player_SetupHurt(this, play);
+        }
     }
 
     this->actionFunc(this, play);

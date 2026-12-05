@@ -34,6 +34,7 @@ s32 PlayAsGanondorf_GetItemHoldPos(PlayState* play, Player* player, Vec3f* pos);
 
 // Used by the camera instead of Player_GetHeight, so it frames Ganondorf instead of Link.
 f32 PlayAsGanondorf_GetCameraHeight(Player* player);
+s32 PlayAsGanondorf_GanonSuperArmor(PlayState* play); // Ganon's form: struck, not staggered ("ganon.super_armor")
 f32 PlayAsGanondorf_TargetCameraScale(Player* player); // Z-targeting: the camera this much further back while he's out
 
 // First-person look (C-Up): fills in Ganondorf's eye position and returns true, so the camera looks from there
