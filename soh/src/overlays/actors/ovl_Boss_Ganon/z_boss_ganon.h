@@ -256,6 +256,8 @@ s32 BossGanon_Player_InDarkAura(void);
 void BossGanon_Player_StartTumble(s16 frames); // struck out of the air by the Legendary Hero's flight: down, stunned
 s32 BossGanon_Player_LightStunned(void);
 s32 BossGanon_Player_Tumbling(void);
+s32 BossGanon_Player_MeleeAttacking(void);
+Actor* BossGanon_Player_Actor(void);
 f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
 f32 BossGanon_Player_CrackDarkAura(PlayState* play, f32 amount);
 f32 BossGanon_Player_DarkAuraCrack(void);

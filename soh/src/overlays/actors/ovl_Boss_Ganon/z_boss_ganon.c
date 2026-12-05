@@ -8239,6 +8239,23 @@ s32 BossGanon_Player_BusyReason(Actor* thisx) {
     return (sGdfBreakTimer > 0) ? 100 : 0;
 }
 
+// Ganondorf swinging at someone up close: his sword, its dash, the trident's spin, his pound (the
+// Legendary Hero's Flurry Rush reads it, to dodge at the last moment)
+s32 BossGanon_Player_MeleeAttacking(void) {
+    BossGanon* this = sPlayerGanondorf;
+
+    if (this == NULL) {
+        return false;
+    }
+    return (this->actionFunc == BossGanon_Player_SwordAttack) || (this->actionFunc == BossGanon_Player_SwordDash) ||
+           (this->actionFunc == BossGanon_Player_TridentSpin) || (this->actionFunc == BossGanon_Player_Pound);
+}
+
+// Ganondorf himself (his model, the boss actor that plays him), or NULL
+Actor* BossGanon_Player_Actor(void) {
+    return (sPlayerGanondorf != NULL) ? &sPlayerGanondorf->actor : NULL;
+}
+
 // Whether Ganondorf is free to start something (used for levitation)
 s32 BossGanon_Player_CanAct(Actor* thisx) {
     BossGanon* this = (BossGanon*)thisx;

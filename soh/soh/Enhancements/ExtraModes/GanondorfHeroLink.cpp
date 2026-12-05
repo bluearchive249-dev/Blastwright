@@ -53,6 +53,8 @@ void BossGanon_Player_CsStagger(s16 frames);
 void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper);
 void BossGanon_Player_StartTumble(s16 frames);
 s32 BossGanon_Player_InDarkAura(void);
+s32 BossGanon_Player_MeleeAttacking(void);
+Actor* BossGanon_Player_Actor(void);
 f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
 f32 BossGanon_Player_CrackDarkAura(PlayState* play, f32 amount);
 void BossGanon_Player_BreakDarkAura(PlayState* play, s16 lockout);
@@ -75,7 +77,8 @@ namespace {
 
 enum HeroAct : u8 { HA_NONE, HA_BOW, HA_BOMB, HA_DIN, HA_NAYRU, HA_DRINK, HA_RUSH, HA_BEAM, HA_HOOK,
                     // the Legendary Hero's own (phase 2)
-                    HA_ASTRA, HA_AETHER, HA_BIND, HA_FLY, HA_CHUS, HA_HAMMER };
+                    HA_ASTRA, HA_AETHER, HA_BIND, HA_FLY, HA_CHUS, HA_HAMMER,
+                    HA_HELM, HA_BACKSLICE, HA_MORTAL, HA_FLURRY };
 
 #define HERO_ARROWS 8
 
@@ -146,6 +149,9 @@ struct HeroState {
     // the bombchu barrage's pillar of light (where, and for how long more)
     Vec3f chuPillar = {};
     s16 chuPillarT = 0, chuPillarMax = 1;
+    // Flurry Rush: frames of the world slowed, his wait to the next, and whether Ganondorf was swinging last frame
+    s16 slowT = 0, flurryCd = 0;
+    bool foeSwung = false;
 };
 HeroState sH;
 
@@ -298,6 +304,9 @@ void EndAct(PlayState* play, Player* hero) {
         }
     }
     sH.hookOut = sH.hooked = false;
+    if (sH.act == HA_FLURRY) {
+        sH.slowT = 0; // (the world back to its pace)
+    }
     sH.act = HA_NONE;
     hero->stateFlags3 &= ~PLAYER_STATE3_PAUSE_ACTION_FUNC;
     hero->itemAction = PLAYER_IA_SWORD_MASTER;
@@ -1115,6 +1124,7 @@ void ClearProjectiles() {
         b.on = false;
     }
     sH.chuPillarT = 0;
+    sH.slowT = 0;
 }
 
 void Blast(PlayState* play, Vec3f at, s16 scale) {
@@ -1509,6 +1519,394 @@ void RunHammer(PlayState* play, Player* hero, s16 t) {
     }
 }
 
+// ---- The Legendary Hero's sword arts: Helm Splitter, Back Slice, Mortal Draw, Flurry Rush ----
+// One of these arts strikes Ganondorf: as StrikeGanondorf, but it can go through his cape (from above, or a blow
+// nothing turns), lands even while he's still reeling from the one before (a string of them), and its own flinch
+bool StrikeGanondorfEx(PlayState* play, Player* hero, const char* dmgKey, f32 dmgDef, bool throughCape, s8 flinch) {
+    Player* player = GET_PLAYER(play);
+    Vec3f at = GanonChest(play);
+    s16 from = (s16)(Math_Vec3f_Yaw(&player->actor.world.pos, &hero->actor.world.pos) - player->actor.shape.rot.y);
+
+    if (!throughCape && PlayAsGanondorf_IsCapeShielding() &&
+        (ABS(from) < (s16)Tune("hero.cape_front", 16384.0f, 0, 32767))) {
+        EffectSsHitMark_SpawnFixedScale(play, 1, &at);
+        Audio_PlayActorSound2(&player->actor, NA_SE_IT_SHIELD_REFLECT_SW);
+        return false;
+    }
+    Player_InflictDamage(play, -(s32)Tune(dmgKey, dmgDef, 0, 255));
+    player->invincibilityTimer = flinch;
+    EffectSsHitMark_SpawnFixedScale(play, 0, &at);
+    Audio_PlayActorSound2(&player->actor, NA_SE_IT_SWORD_STRIKE);
+    return true;
+}
+
+// Where he'd land, kept on the floor: there if there's floor, else where he is
+Vec3f LandingAt(PlayState* play, Player* hero, Vec3f want) {
+    if (FloorAt(play, want, hero->actor.world.pos.y)) {
+        return want;
+    }
+    return hero->actor.world.pos;
+}
+
+// Helm Splitter: a bash of his Mirror Shield that staggers Ganondorf (unless his cape is up), a vault over his head with
+// a cut at the top of it, down behind him, and a turning slash into his back
+void RunHelm(PlayState* play, Player* hero, s16 t) {
+    Player* player = GET_PLAYER(play);
+    Vec3f foe = player->actor.world.pos;
+    s16 bash = (s16)Tune("hero.helm_bash", 6.0f, 1, 40);
+    s16 vault = (s16)Tune("hero.helm_vault", 16.0f, 4, 60);
+
+    if (t == 0) {
+        sH.struck = false;
+        sH.from = hero->actor.world.pos;
+        Anim(play, hero, gPlayerAnim_link_fighter_defense, false, -2.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SHIELD_POSTURE);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_N);
+    }
+    if (t < bash) {
+        // in behind the shield
+        if (hero->actor.xzDistToPlayer > GdfTune("hero.helm_bash_reach", 75.0f)) {
+            Vec3f to = AheadOf(hero, 0.0f, GdfTune("hero.helm_bash_speed", 14.0f));
+            if (FloorAt(play, to, hero->actor.world.pos.y)) {
+                hero->actor.world.pos.x = to.x;
+                hero->actor.world.pos.z = to.z;
+            }
+        }
+        return;
+    }
+    if (t == bash) {
+        Vec3f at = AheadOf(hero, 45.0f, 30.0f);
+
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SHIELD_BOUND);
+        Sparkles(play, &at, 10, 255, 255, 230);
+        if ((hero->actor.xzDistToPlayer < GdfTune("hero.helm_bash_reach", 75.0f) + 40.0f) &&
+            StrikeGanondorfEx(play, hero, "hero.helm_bash_damage", 2.0f, false, 4)) {
+            BossGanon_Player_CsStagger((s16)Tune("hero.helm_stun", 30.0f, 0, 600)); // (reeling)
+        }
+        // the vault: from here over his head to as far behind him
+        {
+            s16 yaw = Math_Vec3f_Yaw(&hero->actor.world.pos, &foe);
+            f32 r = GdfTune("hero.helm_land_behind", 90.0f);
+            Vec3f land = { foe.x + Math_SinS(yaw) * r, hero->actor.world.pos.y, foe.z + Math_CosS(yaw) * r };
+
+            sH.from = hero->actor.world.pos;
+            sH.to = LandingAt(play, hero, land);
+            sH.artYaw = yaw;
+            sH.artY = MAX(foe.y, sH.from.y) + GdfTune("hero.helm_height", 190.0f);
+        }
+        Anim(play, hero, gPlayerAnim_link_fighter_front_jump, false, -1.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_PL_JUMP);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_AUTO_JUMP);
+        return;
+    }
+    if (t <= bash + vault) {
+        f32 u = (f32)(t - bash) / vault;
+
+        hero->actor.world.pos.x = sH.from.x + (sH.to.x - sH.from.x) * u;
+        hero->actor.world.pos.z = sH.from.z + (sH.to.z - sH.from.z) * u;
+        hero->actor.world.pos.y = sH.from.y + (sH.to.y - sH.from.y) * u + (sH.artY - sH.from.y) * sinf(u * (f32)M_PI);
+        hero->actor.velocity.y = 0.0f;
+        hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = sH.artYaw; // (facing on, over him)
+        {
+            Vec3f at = hero->actor.world.pos;
+            Sparkles(play, &at, 2, 255, 240, 170);
+        }
+        // the cut at the top, down into his head (no cape keeps that off)
+        if (!sH.struck && (u >= 0.45f)) {
+            Vec3f top = GanonChest(play);
+
+            sH.struck = true;
+            Anim(play, hero, gPlayerAnim_link_fighter_jump_kiru_finsh, false, -1.0f);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
+            StrikeGanondorfEx(play, hero, "hero.helm_damage", 8.0f, true, 4);
+            top.y += 50.0f;
+            LightRing(play, top, 255, 245, 200, 12, 30, 10);
+            Sparkles(play, &top, 12, 255, 255, 220);
+        }
+        if (t == bash + vault) {
+            ToFloor(play, hero);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_PL_LAND);
+            // turning, the slash into his back
+            hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = hero->actor.yawTowardsPlayer;
+            Anim(play, hero, gPlayerAnim_link_fighter_turn_kiruR, false, -1.0f);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+        }
+        return;
+    }
+    if (t == bash + vault + 4) {
+        // (from behind him: his cape only guards his front, so it's turned only if he's spun round already)
+        if (hero->actor.xzDistToPlayer < GdfTune("hero.helm_back_reach", 150.0f)) {
+            Vec3f at = GanonChest(play);
+            if (StrikeGanondorfEx(play, hero, "hero.helm_back_damage", 6.0f, false, 20)) {
+                LightRing(play, at, 255, 230, 120, 14, 36, 10);
+            }
+        }
+    }
+    if (t > bash + vault + 16) {
+        EndAct(play, hero);
+    }
+}
+
+// Back Slice: rolling round Ganondorf to his back (where his cape doesn't guard), turning the roll into a jumping slice
+void RunBackSlice(PlayState* play, Player* hero, s16 t) {
+    Player* player = GET_PLAYER(play);
+    Vec3f foe = player->actor.world.pos;
+    s16 roll = (s16)Tune("hero.backslice_roll", 12.0f, 4, 60);
+    s16 jump = (s16)Tune("hero.backslice_jump", 10.0f, 4, 60);
+
+    if (t == 0) {
+        // from where he is round to Ganondorf's back, the short way
+        s16 a0 = Math_Vec3f_Yaw(&foe, &hero->actor.world.pos);
+        s16 a1 = (s16)(player->actor.shape.rot.y + 0x8000);
+        s16 da = (s16)(a1 - a0);
+
+        sH.artYaw = a0;
+        sH.lunge = da; // (how far round)
+        sH.artY = CLAMP(hero->actor.xzDistToPlayer, 70.0f, 120.0f);
+        sH.struck = false;
+        sH.from = hero->actor.world.pos;
+        Anim(play, hero, (da > 0) ? gPlayerAnim_link_fighter_Lside_jump : gPlayerAnim_link_fighter_Rside_jump, false,
+             -2.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_PL_ROLL);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_N);
+    }
+    if (t <= roll) {
+        f32 u = (f32)t / roll;
+        s16 a = (s16)(sH.artYaw + (s16)(sH.lunge * u));
+        Vec3f to = { foe.x + Math_SinS(a) * sH.artY, hero->actor.world.pos.y, foe.z + Math_CosS(a) * sH.artY };
+
+        if (FloorAt(play, to, hero->actor.world.pos.y)) {
+            hero->actor.world.pos.x = to.x;
+            hero->actor.world.pos.z = to.z;
+        }
+        hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = Math_Vec3f_Yaw(&hero->actor.world.pos, &foe);
+        if ((t % 2) == 0) {
+            Vec3f at = hero->actor.world.pos;
+            Sparkles(play, &at, 1, 255, 240, 170);
+        }
+        if (t == roll) {
+            // into the jumping slice
+            sH.from = hero->actor.world.pos;
+            Anim(play, hero, gPlayerAnim_link_fighter_jump_rollkiru, false, -1.0f);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_ROLLING_CUT);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+        }
+        return;
+    }
+    if (t <= roll + jump) {
+        f32 u = (f32)(t - roll) / jump;
+        s16 yaw = Math_Vec3f_Yaw(&sH.from, &foe);
+        f32 in = MAX(Math_Vec3f_DistXZ(&sH.from, &foe) - 50.0f, 0.0f);
+
+        hero->actor.world.pos.x = sH.from.x + Math_SinS(yaw) * in * u;
+        hero->actor.world.pos.z = sH.from.z + Math_CosS(yaw) * in * u;
+        hero->actor.world.pos.y = sH.from.y + GdfTune("hero.backslice_hop", 45.0f) * sinf(u * (f32)M_PI);
+        hero->actor.velocity.y = 0.0f;
+        hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = yaw;
+        if (!sH.struck && (u >= 0.5f)) {
+            Vec3f at = GanonChest(play);
+
+            sH.struck = true;
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
+            if (StrikeGanondorfEx(play, hero, "hero.backslice_damage", 8.0f, false, 20)) {
+                BossGanon_Player_CsStagger((s16)Tune("hero.backslice_stagger", 20.0f, 0, 600));
+                LightRing(play, at, 255, 230, 120, 14, 36, 10);
+                Sparkles(play, &at, 12, 255, 240, 170);
+            }
+        }
+        if (t == roll + jump) {
+            ToFloor(play, hero);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_PL_LAND);
+        }
+        return;
+    }
+    if (t > roll + jump + 10) {
+        EndAct(play, hero);
+    }
+}
+
+// Mortal Draw: his sword sheathed, standing still and waiting, a glint on the hilt now and then; Ganondorf comes into
+// reach (or swings at him): one instant draw, a devastating cut that no cape turns. Nobody comes: he draws again
+void RunMortal(PlayState* play, Player* hero, s16 t) {
+    Player* player = GET_PLAYER(play);
+    s16 wait = (s16)Tune("hero.mortal_wait", 90.0f, 10, 2000);
+
+    if (t == 0) {
+        sH.struck = false;
+        sH.lunge = 0; // (frames since he drew, 0 not yet)
+        hero->itemAction = hero->heldItemAction = PLAYER_IA_NONE;
+        Player_SetModelGroup(hero, PLAYER_MODELGROUP_DEFAULT); // (sheathed)
+        Anim(play, hero, gPlayerAnim_link_normal_wait, true, -4.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_PUTAWAY);
+    }
+    if (sH.lunge == 0) {
+        bool near = hero->actor.xzDistToPlayer < GdfTune("hero.mortal_reach", 150.0f);
+        bool swung = BossGanon_Player_MeleeAttacking() && (hero->actor.xzDistToPlayer < 240.0f);
+
+        if ((t % 18) == 9) {
+            // (the glint on the hilt: the tell)
+            Vec3f hilt = AheadOf(hero, 38.0f, -12.0f);
+            Sparkles(play, &hilt, 2, 255, 255, 240);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_CHARGE);
+        }
+        if (t > 6 && (near || swung) && !GanondorfAloft()) {
+            Vec3f foe = player->actor.world.pos;
+            s16 yaw = Math_Vec3f_Yaw(&foe, &hero->actor.world.pos);
+            Vec3f to = { foe.x + Math_SinS(yaw) * 55.0f, hero->actor.world.pos.y, foe.z + Math_CosS(yaw) * 55.0f };
+            Vec3f was = hero->actor.world.pos;
+            Vec3f at = GanonChest(play);
+
+            // the draw: in a blink up to him and through him
+            was.y += 40.0f;
+            Sparkles(play, &was, 8, 255, 255, 220);
+            if (FloorAt(play, to, hero->actor.world.pos.y)) {
+                hero->actor.world.pos.x = hero->actor.prevPos.x = to.x;
+                hero->actor.world.pos.z = hero->actor.prevPos.z = to.z;
+            }
+            hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = (s16)(yaw + 0x8000);
+            hero->itemAction = hero->heldItemAction = PLAYER_IA_SWORD_MASTER;
+            Player_SetModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
+            Anim(play, hero, gPlayerAnim_link_fighter_Lside_kiru, false, 0.0f);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_PICKOUT);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
+            if (StrikeGanondorfEx(play, hero, "hero.mortal_damage", 24.0f, Tune("hero.mortal_pierces", 1.0f, 0, 1) != 0,
+                                  20)) {
+                BossGanon_Player_CsStagger((s16)Tune("hero.mortal_stagger", 40.0f, 0, 600));
+                Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
+                LightRing(play, at, 255, 255, 235, 30, 80, 14);
+                LightRing(play, at, 255, 210, 90, 16, 50, 18);
+                Sparkles(play, &at, 30, 255, 240, 170);
+            }
+            sH.lunge = 1;
+            return;
+        }
+        if (t > wait) {
+            // nobody came: drawn again, and on
+            hero->itemAction = hero->heldItemAction = PLAYER_IA_SWORD_MASTER;
+            Player_SetModelGroup(hero, PLAYER_MODELGROUP_SWORD_AND_SHIELD);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_PICKOUT);
+            EndAct(play, hero);
+        }
+        return;
+    }
+    if (++sH.lunge > 16) {
+        EndAct(play, hero);
+    }
+}
+
+// Flurry Rush: Ganondorf swings at him up close; at the last moment he flips back (or hops aside) out of it, and the
+// world slows round him (a blue tint, Ganondorf at a crawl) while he darts in for a string of quick slashes from side to
+// side, the last bringing Ganondorf down. Untouchable all the while
+void RunFlurry(PlayState* play, Player* hero, s16 t) {
+    Player* player = GET_PLAYER(play);
+    Vec3f foe = player->actor.world.pos;
+    s16 dodge = (s16)Tune("hero.flurry_dodge", 8.0f, 2, 40);
+    s16 gap = (s16)Tune("hero.flurry_gap", 4.0f, 2, 30);
+    s16 count = (s16)Tune("hero.flurry_slashes", 6.0f, 1, 12);
+
+    if (t == 0) {
+        bool back = Rand_ZeroOne() < 0.6f;
+        s16 away = (s16)(Math_Vec3f_Yaw(&foe, &hero->actor.world.pos) + (back ? 0 : ((Rand_ZeroOne() < 0.5f) ? 0x4000 : -0x4000)));
+
+        sH.artYaw = away;
+        sH.struck = false;
+        Anim(play, hero, back ? gPlayerAnim_link_fighter_backturn_jump : gPlayerAnim_link_fighter_Lside_jump, false,
+             -1.0f);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_PL_JUMP);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_AUTO_JUMP);
+    }
+    if (t < dodge) {
+        Vec3f to = { hero->actor.world.pos.x + Math_SinS(sH.artYaw) * GdfTune("hero.flurry_dodge_speed", 10.0f),
+                     hero->actor.world.pos.y,
+                     hero->actor.world.pos.z + Math_CosS(sH.artYaw) * GdfTune("hero.flurry_dodge_speed", 10.0f) };
+        if (FloorAt(play, to, hero->actor.world.pos.y)) {
+            hero->actor.world.pos.x = to.x;
+            hero->actor.world.pos.z = to.z;
+        }
+        return;
+    }
+    if (t == dodge) {
+        // the perfect dodge: time slows
+        Vec3f at = hero->actor.world.pos;
+
+        at.y += 40.0f;
+        sH.slowT = (s16)Tune("hero.flurry_slow", 50.0f, 1, 600);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_EV_TRIFORCE_FLASH);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_CHARGE);
+        LightRing(play, at, 150, 200, 255, 24, 60, 14);
+        Sparkles(play, &at, 16, 160, 210, 255);
+        return;
+    }
+    {
+        s16 i = (t - dodge - 1) / gap;
+        s16 k = (t - dodge - 1) % gap;
+
+        if (i >= count) {
+            if (t - dodge - 1 >= count * gap + 8) {
+                sH.slowT = 0;
+                EndAct(play, hero);
+            }
+            return;
+        }
+        if (k != 0) {
+            return;
+        }
+        // in at him, a slash, and round to the other side for the next
+        {
+            Vec3f was = hero->actor.world.pos;
+            s16 a = (s16)(Math_Vec3f_Yaw(&foe, &hero->actor.world.pos) + ((i % 2) ? 0x2800 : -0x2800));
+            f32 r = GdfTune("hero.flurry_radius", 60.0f);
+            Vec3f to = { foe.x + Math_SinS(a) * r, was.y, foe.z + Math_CosS(a) * r };
+            Vec3f at = GanonChest(play);
+
+            was.y += 40.0f;
+            Sparkles(play, &was, 4, 160, 210, 255); // (a flash where he was)
+            if (FloorAt(play, to, hero->actor.world.pos.y)) {
+                hero->actor.world.pos.x = hero->actor.prevPos.x = to.x;
+                hero->actor.world.pos.z = hero->actor.prevPos.z = to.z;
+            }
+            hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = Math_Vec3f_Yaw(&to, &foe);
+            static const char* sSlashes[4] = { gPlayerAnim_link_fighter_Rside_kiru, gPlayerAnim_link_fighter_Lside_kiru,
+                                               gPlayerAnim_link_fighter_normal_kiru, gPlayerAnim_link_fighter_pierce_kiru };
+            Anim(play, hero, sSlashes[i % 4], false, -1.0f);
+            Audio_PlayActorSound2(&hero->actor, NA_SE_IT_SWORD_SWING_HARD);
+            if ((i % 2) == 0) {
+                Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_N);
+            }
+            // (the rush's cuts: his cape, caught mid-swing, turns none)
+            if (StrikeGanondorfEx(play, hero, "hero.flurry_damage", 3.0f, true, 2)) {
+                Sparkles(play, &at, 4, 255, 255, 220);
+                if (i == count - 1) {
+                    Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
+                    LightRing(play, at, 255, 240, 170, 20, 50, 14);
+                    BringDown(play);
+                    BossGanon_Player_CsStagger((s16)Tune("hero.flurry_stagger", 30.0f, 0, 600));
+                }
+            }
+        }
+    }
+}
+
+// The world slowed by his Flurry Rush: Ganondorf (Link and his model) updated only one frame in every few
+void FlurrySlow(PlayState* play) {
+    if (sH.slowT <= 0) {
+        return;
+    }
+    sH.slowT--;
+    s32 every = (s32)Tune("hero.flurry_slow_rate", 3.0f, 1, 10);
+    if ((every > 1) && ((play->gameplayFrames % (u32)every) != 0)) {
+        Player* player = GET_PLAYER(play);
+        Actor* dorf = BossGanon_Player_Actor();
+
+        player->actor.freezeTimer = MAX(player->actor.freezeTimer, 2);
+        if (dorf != nullptr) {
+            dorf->freezeTimer = MAX(dorf->freezeTimer, 2);
+        }
+    }
+}
+
 void RunAct(PlayState* play, Player* hero, Input* input) {
     Player* player = GET_PLAYER(play);
     s16 t = sH.t++;
@@ -1643,6 +2041,18 @@ void RunAct(PlayState* play, Player* hero, Input* input) {
             break;
         case HA_HAMMER:
             RunHammer(play, hero, t);
+            break;
+        case HA_HELM:
+            RunHelm(play, hero, t);
+            break;
+        case HA_BACKSLICE:
+            RunBackSlice(play, hero, t);
+            break;
+        case HA_MORTAL:
+            RunMortal(play, hero, t);
+            break;
+        case HA_FLURRY:
+            RunFlurry(play, hero, t);
             break;
         case HA_AETHER:
             RunAether(play, hero, t);
@@ -2935,6 +3345,29 @@ static void DrawTurnOverlay() {
     CLOSE_DISPS(play->state.gfxCtx);
 }
 
+// Flurry Rush: the world slowed, tinted blue round its edges
+static void DrawFlurryTint() {
+    PlayState* play = gPlayState;
+
+    if ((play == nullptr) || (sH.slowT <= 0)) {
+        return;
+    }
+    f32 half = OverlayHalfWidth();
+    f32 L = 160.0f - half, R = 160.0f + half;
+    f32 k = MIN((f32)sH.slowT / 8.0f, 1.0f); // (fading as it ends)
+    u8 a = (u8)(GdfTune("hero.flurry_tint", 70.0f) * k);
+
+    OPEN_DISPS(play->state.gfxCtx);
+    OverlayTris o = { &OVERLAY_DISP, play->state.gfxCtx };
+    OverlayBegin(&OVERLAY_DISP, play->state.gfxCtx, L, R);
+    o.Quad({ L - 2.0f, -2.0f }, { R + 2.0f, -2.0f }, { R + 2.0f, 242.0f }, { L - 2.0f, 242.0f }, 60, 110, 255, a);
+    // (deeper at the top and bottom)
+    o.Quad({ L - 2.0f, -2.0f }, { R + 2.0f, -2.0f }, { R + 2.0f, 30.0f }, { L - 2.0f, 30.0f }, 30, 60, 200, a);
+    o.Quad({ L - 2.0f, 210.0f }, { R + 2.0f, 210.0f }, { R + 2.0f, 242.0f }, { L - 2.0f, 242.0f }, 30, 60, 200, a);
+    OverlayEnd(&OVERLAY_DISP, play);
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
 // ---- The Legendary Hero: his cape of Light, his float, his speed, his sword's light ----
 static Vec3f sHeroShoulderL, sHeroShoulderR, sHeroBladeBase, sHeroBladeTip;
 static MtxF sHeroUpper;          // his upper body as drawn (for his armour)
@@ -3292,7 +3725,10 @@ void RegisterHeroLink() {
             *should = false;
         }
     });
-    GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayDrawEnd>([]() { DrawTurnOverlay(); });
+    GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayDrawEnd>([]() {
+        DrawTurnOverlay();
+        DrawFlurryTint();
+    });
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnSceneInit>([](int16_t scene) {
         ResetState();
         sFightStarted = false;
@@ -3471,6 +3907,10 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
         sH.flyCd--;
     }
     LightAura(play, hero);
+    FlurrySlow(play);
+    if ((sH.flurryCd > 0) && (sH.act == HA_NONE)) {
+        sH.flurryCd--;
+    }
     UpdateProjectiles(play, hero);
     LightArrowsReach(play);
     if (sH.nayru > 0) {
@@ -3494,6 +3934,23 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     }
     if (Tennis(play, hero, input, attacking)) {
         return;
+    }
+    // Flurry Rush: Ganondorf starts a swing at him up close; the Legendary Hero dodges it at the last moment and the
+    // world slows for his rush (dropping whatever he was doing, unless it's an art of its own)
+    {
+        bool swing = BossGanon_Player_MeleeAttacking();
+
+        if (swing && !sH.foeSwung && sLightHero && attacking && ((sH.act == HA_NONE) || (sH.act < HA_ASTRA)) &&
+            (sH.flurryCd == 0) && (hero->knockbackType == 0) && Tune("hero.flurry", 1.0f, 0, 1) &&
+            (hero->actor.xzDistToPlayer < GdfTune("hero.flurry_range", 220.0f)) && !GanondorfAloft() &&
+            (Rand_ZeroOne() < GdfTune("hero.flurry_chance", 0.7f))) {
+            if (sH.act != HA_NONE) {
+                EndAct(play, hero);
+            }
+            sH.flurryCd = (s16)Tune("hero.flurry_wait", 120.0f, 0, 5000);
+            StartAct(play, hero, HA_FLURRY);
+        }
+        sH.foeSwung = swing;
     }
     if (sH.act != HA_NONE) {
         // Struck (or the fight paused): he lets it go
@@ -3536,6 +3993,14 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
             RunAct(play, hero, input);
             return;
         }
+        // Back Slice, as the answer to his cape held up in front: round to his back
+        if (sLightHero && PlayAsGanondorf_IsCapeShielding() && !GanondorfAloft() && (d < 260.0f) &&
+            (sH.specialCd == 0) && Tune("hero.backslice", 1.0f, 0, 1) &&
+            (Rand_ZeroOne() < GdfTune("hero.backslice_counter_chance", 0.08f))) {
+            StartAct(play, hero, HA_BACKSLICE);
+            RunAct(play, hero, input);
+            return;
+        }
         // The Legendary Hero: Ganondorf up in the air? Up after him (Ganondorf's own levitation, borrowed)
         if (sLightHero && GanondorfAloft() && (sH.flyCd == 0) && (sH.shockT == 0) && Tune("hero.fly", 1.0f, 0, 1) &&
             (Rand_ZeroOne() < GdfTune("hero.fly_chance", 0.25f))) {
@@ -3558,7 +4023,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
 
             if (sLightHero && (Rand_ZeroOne() < p2)) {
                 // The Legendary Hero: any of his arts, the ones that bring Ganondorf down the likeliest while he's up
-                u8 pick[12];
+                u8 pick[20];
                 s32 n = 0;
                 bool aloft = GanondorfAloft();
                 bool floorThere = FloorAt(play, GET_PLAYER(play)->actor.world.pos, hero->actor.world.pos.y);
@@ -3592,6 +4057,20 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
                 }
                 if (Tune("hero.hammer", 1.0f, 0, 1) && (d > 150.0f)) {
                     pick[n++] = HA_HAMMER;
+                }
+                // (his sword arts: over Ganondorf's head, round to his back, the sheathed blade waiting for him)
+                if (Tune("hero.helm", 1.0f, 0, 1) && !aloft && (d < 220.0f)) {
+                    pick[n++] = HA_HELM;
+                }
+                if (Tune("hero.backslice", 1.0f, 0, 1) && !aloft && (d < 300.0f)) {
+                    pick[n++] = HA_BACKSLICE;
+                    if (PlayAsGanondorf_IsCapeShielding()) {
+                        pick[n++] = HA_BACKSLICE;
+                        pick[n++] = HA_BACKSLICE;
+                    }
+                }
+                if (Tune("hero.mortal", 1.0f, 0, 1) && !aloft && (d > 120.0f) && (d < 450.0f)) {
+                    pick[n++] = HA_MORTAL;
                 }
                 if (n > 0) {
                     art = pick[(s32)Rand_ZeroFloat((f32)n - 0.01f)];
@@ -3725,6 +4204,11 @@ extern "C" s32 GdfHero_TakeHit(Player* hero, PlayState* play) {
 
     if (sH.lightAura > 0) {
         // His Light Aura: the dark doesn't touch him
+        hero->actor.colChkInfo.damage = 0;
+        return false;
+    }
+    if ((sH.act == HA_FLURRY) || (sH.act == HA_HELM) || (sH.act == HA_BACKSLICE)) {
+        // (in the middle of a dodge, a vault or a roll: nothing lands on him)
         hero->actor.colChkInfo.damage = 0;
         return false;
     }
