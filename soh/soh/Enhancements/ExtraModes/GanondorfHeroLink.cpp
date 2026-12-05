@@ -54,6 +54,7 @@ void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper);
 void BossGanon_Player_StartTumble(s16 frames);
 s32 BossGanon_Player_InDarkAura(void);
 f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
+f32 BossGanon_Player_CrackDarkAura(PlayState* play, f32 amount);
 void BossGanon_Player_BreakDarkAura(PlayState* play, s16 lockout);
 void BossGanon_Player_StartLightStun(s16 frames);
 void BossGanon_Player_StartBallShock(s16 frames);
@@ -144,7 +145,7 @@ struct HeroState {
     s16 lightAura = 0;
     // the bombchu barrage's pillar of light (where, and for how long more)
     Vec3f chuPillar = {};
-    s16 chuPillarT = 0;
+    s16 chuPillarT = 0, chuPillarMax = 1;
 };
 HeroState sH;
 
@@ -289,7 +290,7 @@ void EndAct(PlayState* play, Player* hero) {
         sH.specialCd = (s16)((f32)Tune("hero.special_wait", 360.0f, 30, 5000) + Rand_ZeroFloat(120.0f));
         if (sLightHero) {
             // (the Legendary Hero: his arts far more often, and more still near the end)
-            f32 k = GdfTune("hero.phase2_special_wait", 0.35f);
+            f32 k = GdfTune("hero.phase2_special_wait", 0.2f);
             if (hero->actor.colChkInfo.health * 4 <= sH.maxHealth) {
                 k *= GdfTune("hero.phase2_desperate_wait", 0.6f);
             }
@@ -916,7 +917,9 @@ void LightAura(PlayState* play, Player* hero) {
     Player* player = GET_PLAYER(play);
     f32 d = Math_Vec3f_DistXYZ(&hero->actor.world.pos, &player->actor.world.pos);
     if (d < GdfTune("hero.light_aura_reach", 450.0f)) {
-        f32 left = BossGanon_Player_PressDarkAura(play, GdfTune("hero.light_aura_press", 0.045f));
+        // (cracking it: about three seconds of him near it, by default, before it shatters)
+        f32 crack = BossGanon_Player_CrackDarkAura(
+            play, 1.0f / MAX(GdfTune("hero.light_aura_crack_frames", 60.0f), 1.0f));
 
         if ((sH.lightAura % 4) == 0) {
             // (where the two meet: light striking the dark)
@@ -925,7 +928,12 @@ void LightAura(PlayState* play, Player* hero) {
             Sparkles(play, &mid, 3, 255, 255, 230);
             Audio_PlayActorSound2(&player->actor, NA_SE_EN_GANON_HIT_THUNDER);
         }
-        if (left < GdfTune("hero.light_aura_break_at", 0.25f)) {
+        if ((sH.lightAura % 12) == 0) {
+            // (a beam of his light driven into it)
+            Vec3f at = GanonChest(play);
+            LightRing(play, at, 255, 250, 200, 10, (s16)(20 + 30 * crack), 10);
+        }
+        if (crack >= 1.0f) {
             Vec3f at = GanonChest(play);
 
             BossGanon_Player_BreakDarkAura(play, (s16)Tune("hero.light_aura_lockout", 200.0f, 0, 5000));
@@ -1078,7 +1086,8 @@ void RunFly(PlayState* play, Player* hero, s16 t) {
 // them, straight at him at an immense speed, turning only a little (a trident lunge gets out of the way)
 struct Chu {
     bool on = false;
-    bool rocket = false, leaping = false;
+    bool rocket = false, leaping = false, dropping = false;
+    f32 vy = 0.0f;
     Vec3f pos = {}, dir = {};
     s16 yaw = 0, pitch = 0, t = 0, delay = 0;
     f32 speed = 0.0f;
@@ -1091,7 +1100,7 @@ struct Boulder {
     bool on = false;
     Vec3f pos = {}, dir = {};
     f32 speed = 0.0f, spin = 0.0f;
-    s16 t = 0;
+    s16 t = 0, delay = 0;
 };
 Boulder sBoulders[8];
 
@@ -1149,7 +1158,16 @@ void UpdateProjectiles(PlayState* play, Player* hero) {
             c.delay--;
             continue;
         }
-        c.t++;
+        if (c.t++ == 0) {
+            // out of the pillar of light: falling out of it, high up, a flash where it comes out
+            c.pos.y += c.rocket ? Rand_ZeroFloat(200.0f) + 250.0f : Rand_ZeroFloat(260.0f) + 120.0f;
+            c.dropping = !c.rocket;
+            c.vy = 0.0f;
+            Sparkles(play, &c.pos, 3, 255, 240, 170);
+            if ((c.t % 3) == 0) {
+                Audio_PlayActorSound2(&hero->actor, NA_SE_IT_BOMBCHU_MOVE);
+            }
+        }
         bool boom = false, hit = false;
         Vec3f was = c.pos;
 
@@ -1192,6 +1210,28 @@ void UpdateProjectiles(PlayState* play, Player* hero) {
             if (c.t > (c.rocket ? 70 : 90)) {
                 boom = true;
             }
+        } else if (c.dropping) {
+            // falling out of the pillar to the floor, then off after him
+            CollisionPoly* poly;
+            s32 bgId;
+            Vec3f probe = c.pos;
+            f32 floorY;
+
+            probe.y += 30.0f;
+            floorY = BgCheck_EntityRaycastFloor3(&play->colCtx, &poly, &bgId, &probe);
+            c.vy -= 1.6f;
+            c.pos.y += c.vy;
+            c.pos.x += Math_SinS(c.yaw) * 2.0f;
+            c.pos.z += Math_CosS(c.yaw) * 2.0f;
+            c.pitch = (s16)CLAMP(-c.vy * 600.0f, 0, 0x3000);
+            if ((floorY > BGCHECK_Y_MIN + 1.0f) && (c.pos.y <= floorY)) {
+                c.pos.y = floorY;
+                c.dropping = false;
+                c.pitch = 0;
+                LightRing(play, c.pos, 255, 235, 140, 6, 16, 8);
+            } else if (c.t > 120) {
+                boom = true;
+            }
         } else {
             // along the floor, turning after him
             s16 to = Math_Vec3f_Yaw(&c.pos, &player->actor.world.pos);
@@ -1223,7 +1263,8 @@ void UpdateProjectiles(PlayState* play, Player* hero) {
             }
         }
         if ((Math_Vec3f_DistXYZ(&c.pos, &chest) < 50.0f) ||
-            (!aloft && !c.rocket && !c.leaping && (Math_Vec3f_DistXZ(&c.pos, &player->actor.world.pos) < 40.0f))) {
+            (!aloft && !c.rocket && !c.leaping && !c.dropping &&
+             (Math_Vec3f_DistXZ(&c.pos, &player->actor.world.pos) < 40.0f))) {
             boom = hit = true;
         }
         if (boom) {
@@ -1239,7 +1280,15 @@ void UpdateProjectiles(PlayState* play, Player* hero) {
         if (!b.on) {
             continue;
         }
-        b.t++;
+        if (b.delay > 0) {
+            b.delay--;
+            continue;
+        }
+        if (b.t++ == 0) {
+            Audio_PlayActorSound2(&player->actor, NA_SE_EV_TRIFORCE_FLASH);
+            LightRing(play, b.pos, 255, 240, 170, 30, 60, 14);
+            Sparkles(play, &b.pos, 16, 255, 240, 170);
+        }
         Vec3f was = b.pos;
         Vec3f want = { chest.x - b.pos.x, chest.y - b.pos.y, chest.z - b.pos.z };
         f32 l = MAX(sqrtf(SQ(want.x) + SQ(want.y) + SQ(want.z)), 1.0f);
@@ -1257,9 +1306,7 @@ void UpdateProjectiles(PlayState* play, Player* hero) {
         b.pos.y += b.dir.y * b.speed;
         b.pos.z += b.dir.z * b.speed;
         b.spin += b.speed * 0.02f;
-        if ((b.t % 2) == 0) {
-            Sparkles(play, &b.pos, 1, 255, 240, 170);
-        }
+        Sparkles(play, &b.pos, 2, 255, 240, 170);
         if ((b.t % 8) == 0) {
             Audio_PlayActorSound2(&player->actor, NA_SE_EV_STONE_ROLLING - SFX_FLAG);
         }
@@ -1268,14 +1315,17 @@ void UpdateProjectiles(PlayState* play, Player* hero) {
             Vec3f res;
             CollisionPoly* poly;
             s32 bgId;
-            if (BgCheck_EntityLineTest1(&play->colCtx, &was, &b.pos, &res, &poly, true, false, true, true, &bgId)) {
+            if (BgCheck_EntityLineTest1(&play->colCtx, &was, &b.pos, &res, &poly, true, true, true, true, &bgId)) {
                 b.pos = res;
                 shatter = true;
             }
         }
-        if (Math_Vec3f_DistXYZ(&b.pos, &chest) < GdfTune("hero.boulder_reach", 60.0f)) {
+        if (Math_Vec3f_DistXYZ(&b.pos, &chest) < GdfTune("hero.boulder_reach", 150.0f)) {
             ProjectileHits(play, b.pos, "hero.boulder_damage", 6.0f, "hero.art_flinch", 20.0f, true);
             shatter = true;
+        } else if (shatter && (Math_Vec3f_DistXYZ(&b.pos, &chest) < GdfTune("hero.boulder_blast", 220.0f))) {
+            // (crashing down next to him: the blast catches him too)
+            ProjectileHits(play, b.pos, "hero.boulder_damage", 6.0f, "hero.art_flinch", 20.0f, true);
         }
         if (b.t > 400) {
             shatter = true;
@@ -1284,8 +1334,9 @@ void UpdateProjectiles(PlayState* play, Player* hero) {
             b.on = false;
             Audio_PlayActorSound2(&player->actor, NA_SE_EV_WALL_BROKEN);
             Audio_PlayActorSound2(&player->actor, NA_SE_IT_EXPLOSION_LIGHT);
-            Sparkles(play, &b.pos, 18, 255, 240, 170);
-            LightRing(play, b.pos, 255, 230, 120, 12, 36, 10);
+            Sparkles(play, &b.pos, 30, 255, 240, 170);
+            LightRing(play, b.pos, 255, 230, 120, 30, 80, 14);
+            Blast(play, b.pos, 160);
         }
     }
 }
@@ -1298,12 +1349,14 @@ void RunChus(PlayState* play, Player* hero, s16 t) {
         Anim(play, hero, gPlayerAnim_link_fighter_power_kiru_start, false);
         Audio_PlayActorSound2(&hero->actor, NA_SE_VO_LI_SWORD_L);
         sH.chuPillar = AheadOf(hero, 90.0f, 0.0f);
-        sH.chuPillarT = 50;
+        sH.chuPillarMax = sH.chuPillarT =
+            (s16)(Tune("hero.chu_spawn_frames", 70.0f, 1, 600) + Tune("hero.chu_pillar_linger", 30.0f, 0, 600));
         Audio_PlayActorSound2(&hero->actor, NA_SE_EV_TRIFORCE_FLASH);
         LightRing(play, sH.chuPillar, 255, 240, 170, 20, 50, 16);
     }
-    if (t == 6) {
+    if (t == (s16)Tune("hero.chu_pillar_land", 12.0f, 0, 120)) {
         s32 n = (s32)Tune("hero.chu_count", 24.0f, 1, 40);
+        f32 spawn = (f32)Tune("hero.chu_spawn_frames", 70.0f, 1, 600);
         s32 rockets = (s32)Tune("hero.chu_rockets", 5.0f, 0, 40);
         s32 slot = 0;
         s16 toward = Math_Vec3f_Yaw(&sH.chuPillar, &player->actor.world.pos);
@@ -1322,7 +1375,7 @@ void RunChus(PlayState* play, Player* hero, s16 t) {
             c.pos.x += Rand_CenteredFloat(30.0f);
             c.pos.z += Rand_CenteredFloat(30.0f);
             c.yaw = (s16)(toward + (s16)Rand_CenteredFloat(0x8000)); // (out every way, then round after him)
-            c.delay = (s16)(i * 2);
+            c.delay = (s16)(((f32)i / (f32)MAX(n, 1)) * spawn); // (pouring out over the pillar's time)
             c.speed = 4.0f;
         }
         // five of them, at random, rockets
@@ -1335,14 +1388,16 @@ void RunChus(PlayState* play, Player* hero, s16 t) {
                     c.pos.y += 40.0f;
                     c.dir = { Math_SinS(c.yaw) * 0.4f, 0.6f, Math_CosS(c.yaw) * 0.4f };
                     c.speed = 10.0f;
-                    c.delay = (s16)MIN(c.delay, 4); // (off at once)
                     break;
                 }
             }
         }
         Audio_PlayActorSound2(&hero->actor, NA_SE_IT_BOMBCHU_MOVE);
+        Audio_PlayActorSound2(&hero->actor, NA_SE_IT_EXPLOSION_LIGHT);
+        LightRing(play, sH.chuPillar, 255, 235, 140, 30, 70, 18);
     }
-    if (t > 26) {
+    // (his hand up while they pour out, about half of it)
+    if (t > (s16)(Tune("hero.chu_pillar_land", 12.0f, 0, 120) + Tune("hero.chu_spawn_frames", 70.0f, 1, 600) / 2)) {
         EndAct(play, hero);
     }
 }
@@ -1367,18 +1422,25 @@ void RunHammer(PlayState* play, Player* hero, s16 t) {
         Audio_PlayActorSound2(&hero->actor, NA_SE_IT_EXPLOSION_LIGHT);
         LightRing(play, at, 255, 235, 140, 24, 60, 14);
         Sparkles(play, &at, 20, 255, 240, 170);
+        // (the hammer strikes the ground and the sky answers: the boulders come down out of the sky round Ganondorf,
+        // one after another, a flash where each appears)
+        (void)toward;
         for (s32 i = 0, made = 0; (i < ARRAY_COUNT(sBoulders)) && (made < n); i++) {
             if (sBoulders[i].on) {
                 continue;
             }
             Boulder& b = sBoulders[i];
-            s16 a = (s16)(toward + (s16)(((f32)made - (f32)(n - 1) * 0.5f) * 0x1800));
+            s16 a = (s16)(Rand_ZeroFloat(65535.0f));
+            f32 r = GdfTuneAt("hero.boulder_from", 0, 350.0f) + Rand_ZeroFloat(200.0f);
             b = Boulder();
             b.on = true;
-            b.pos = at;
-            b.pos.y += 40.0f;
-            b.dir = { Math_SinS(a), 0.5f, Math_CosS(a) };
+            b.pos = player->actor.world.pos;
+            b.pos.x += Math_SinS(a) * r;
+            b.pos.z += Math_CosS(a) * r;
+            b.pos.y += GdfTuneAt("hero.boulder_from", 1, 900.0f) + Rand_ZeroFloat(200.0f);
+            b.dir = { -Math_SinS(a) * 0.3f, -1.0f, -Math_CosS(a) * 0.3f };
             b.speed = GdfTune("hero.boulder_speed", 2.0f);
+            b.delay = (s16)(made * Tune("hero.boulder_gap", 10.0f, 0, 120));
             made++;
         }
     }
@@ -2177,22 +2239,69 @@ void DrawMedallions(PlayState* play, Player* hero) {
 struct Crack {
     f32 x0, y0, x1, y1, at;
 };
+// A piece the screen breaks into: of the black, of the page (its texture with it), or of the big letters
 struct Shard {
-    Vec2f p[3];
+    Vec2f p[3];  // on the screen, as it is before it breaks
+    Vec2f uv[3]; // in its texture (pixels)
+    u8 col[3][3];
+    s8 tex;      // -1 the black, 0..14 a page tile, 15..17 the letters
     Vec2f c;     // its middle
     Vec2f dir;   // away from where the light broke through
     f32 spin;
     f32 at;      // when it falls (chips earlier, the rest at the break)
     bool chip;
 };
+// The light breaking out with it: bright flecks flung out from the cracks
+struct Fleck {
+    Vec2f p, v;
+    f32 at, size;
+};
 static std::vector<Crack> sCracks;
 static std::vector<Shard> sShards;
+static std::vector<Fleck> sFlecks;
 static s32 sCracksFor = -1;
 static f32 sCracksL = 0.0f, sCracksR = 0.0f;
+
+// The game's Game Over page (the pause screen's save page: kaleido's sGameOverTexs), its fifteen tiles in columns of
+// five, and its colours (the vertices' shading, func_80823A0C, page 5: dark at its sides, lighter in the middle)
+static const char* sGameOverPage[15] = { gPauseSave00Tex,     gPauseSave01Tex, gPauseSave02Tex, gPauseSave03Tex,
+                                         gPauseSave04Tex,     gPauseGameOver10Tex, gPauseSave11Tex, gPauseSave12Tex,
+                                         gPauseSave13Tex,     gPauseSave14Tex, gPauseSave20Tex, gPauseSave21Tex,
+                                         gPauseSave22Tex,     gPauseSave23Tex, gPauseSave24Tex };
+static const u8 sGameOverPageCol[4][3] = { { 80, 40, 30 }, { 140, 60, 60 }, { 140, 60, 60 }, { 80, 40, 30 } };
+static const char* sGameOverLetters[3] = { gGameOverP1Tex, gGameOverP2Tex, gGameOverP3Tex };
 
 static f32 OverlayHalfWidth() {
     return 120.0f * OTRGetAspectRatio();
 }
+
+// A point of the page (its own units: 240 wide, 160 tall, its middle 0,0) on the screen, the page turned "angle" about
+// its middle line as the pause screen turns it in (as kaleido draws it: 0.78 its size, 93.6 back, seen from 64 in
+// front, 60 degrees high)
+static Vec2f PagePoint(f32 x, f32 y, f32 angle, f32* facing = nullptr) {
+    f32 yy = y * cosf(angle) * 0.78f;
+    f32 zz = y * sinf(angle) * 0.78f - 93.6f;
+    f32 d = MAX(64.0f - zz, 1.0f);
+    f32 k = 120.0f / (d * 0.57735f);
+
+    if (facing != nullptr) {
+        *facing = cosf(angle);
+    }
+    return { 160.0f + x * 0.78f * k, 120.0f - yy * k };
+}
+
+static void PageColour(f32 x, u8 out[3]) {
+    f32 col = CLAMP((x + 120.0f) / 80.0f, 0.0f, 2.9999f);
+    s32 c = (s32)col;
+    f32 u = col - (f32)c;
+
+    for (s32 i = 0; i < 3; i++) {
+        out[i] = (u8)(sGameOverPageCol[c][i] + (sGameOverPageCol[c + 1][i] - sGameOverPageCol[c][i]) * u);
+    }
+}
+
+#define GO_TEXT_X 64.0f
+#define GO_TEXT_Y 66.0f // (where the letters rest above the page, VREG(88))
 
 static void BuildCracks(f32 L, f32 R) {
     // A crack, jagged, out from where it starts, branching now and then; it appears bit by bit from "at"
@@ -2201,12 +2310,15 @@ static void BuildCracks(f32 L, f32 R) {
         s32 steps;
     };
     std::vector<Walker> walk;
-    const f32 impact[3][3] = { { 160.0f, 118.0f, 0.0f }, { 118.0f, 92.0f, 0.8f }, { 205.0f, 152.0f, 1.5f } };
-    const s32 arms[3] = { 6, 5, 7 };
+    const f32 impact[4][3] = {
+        { 160.0f, 118.0f, 0.0f }, { 112.0f, 88.0f, 0.6f }, { 210.0f, 150.0f, 1.1f }, { 190.0f, 70.0f, 1.5f }
+    };
+    const s32 arms[4] = { 7, 5, 6, 4 };
 
     sCracks.clear();
     sShards.clear();
-    for (s32 k = 0; k < 3; k++) {
+    sFlecks.clear();
+    for (s32 k = 0; k < 4; k++) {
         for (s32 i = 0; i < arms[k]; i++) {
             walk.push_back({ impact[k][0], impact[k][1],
                              (f32)i * (2.0f * (f32)M_PI / (f32)arms[k]) + Rand_CenteredFloat(0.6f), impact[k][2], 60 });
@@ -2215,98 +2327,207 @@ static void BuildCracks(f32 L, f32 R) {
     for (size_t w = 0; w < walk.size(); w++) {
         Walker c = walk[w];
         for (s32 n = 0; n < c.steps; n++) {
-            f32 len = 12.0f + Rand_ZeroFloat(16.0f);
+            f32 len = 8.0f + Rand_ZeroFloat(14.0f);
             f32 nx = c.x + cosf(c.a) * len;
             f32 ny = c.y + sinf(c.a) * len;
 
             sCracks.push_back({ c.x, c.y, nx, ny, c.at });
             c.x = nx;
             c.y = ny;
-            c.at += 0.035f;
-            c.a += Rand_CenteredFloat(0.8f);
+            c.at += 0.03f;
+            c.a += Rand_CenteredFloat(0.9f);
             if ((c.x < L - 20.0f) || (c.x > R + 20.0f) || (c.y < -20.0f) || (c.y > 260.0f)) {
                 break;
             }
-            if ((walk.size() < 90) && (Rand_ZeroOne() < 0.16f)) {
-                walk.push_back({ c.x, c.y, c.a + ((Rand_ZeroOne() < 0.5f) ? 0.8f : -0.8f), c.at,
-                                 6 + (s32)Rand_ZeroFloat(8.0f) });
+            if ((walk.size() < 140) && (Rand_ZeroOne() < 0.2f)) {
+                walk.push_back({ c.x, c.y, c.a + ((Rand_ZeroOne() < 0.5f) ? 0.9f : -0.9f), c.at,
+                                 4 + (s32)Rand_ZeroFloat(9.0f) });
             }
         }
     }
-    // The pieces it breaks into: a jittered grid over the screen, two triangles a cell
-    const s32 cols = 10, rows = 7;
-    Vec2f pt[rows + 1][cols + 1];
-    for (s32 r = 0; r <= rows; r++) {
-        for (s32 c = 0; c <= cols; c++) {
-            bool edge = (r == 0) || (r == rows) || (c == 0) || (c == cols);
-            pt[r][c].x = L - 4.0f + (R - L + 8.0f) * (f32)c / cols + (edge ? 0.0f : Rand_CenteredFloat(18.0f));
-            pt[r][c].y = -4.0f + 248.0f * (f32)r / rows + (edge ? 0.0f : Rand_CenteredFloat(14.0f));
+    // Rings round each impact, joining its arms (glass breaks so)
+    for (s32 k = 0; k < 4; k++) {
+        for (s32 ring = 1; ring <= 2; ring++) {
+            f32 rad = 14.0f * ring + Rand_ZeroFloat(6.0f);
+            s32 seg = 7 + ring * 3;
+            f32 a0 = Rand_ZeroFloat(6.28f);
+            for (s32 i = 0; i < seg; i++) {
+                if (Rand_ZeroOne() < 0.3f) {
+                    continue; // (not all the way round)
+                }
+                f32 a = a0 + (f32)i * 6.2832f / (f32)seg, b = a0 + (f32)(i + 1) * 6.2832f / (f32)seg;
+                f32 r0 = rad + Rand_CenteredFloat(4.0f), r1 = rad + Rand_CenteredFloat(4.0f);
+                sCracks.push_back({ impact[k][0] + cosf(a) * r0, impact[k][1] + sinf(a) * r0,
+                                    impact[k][0] + cosf(b) * r1, impact[k][1] + sinf(b) * r1,
+                                    impact[k][2] + 0.25f * ring });
+            }
         }
     }
-    for (s32 r = 0; r < rows; r++) {
-        for (s32 c = 0; c < cols; c++) {
-            Vec2f q[2][3] = { { pt[r][c], pt[r][c + 1], pt[r + 1][c] }, { pt[r][c + 1], pt[r + 1][c + 1], pt[r + 1][c] } };
-            for (s32 t = 0; t < 2; t++) {
-                Shard s;
-                s.p[0] = q[t][0];
-                s.p[1] = q[t][1];
-                s.p[2] = q[t][2];
-                s.c.x = (q[t][0].x + q[t][1].x + q[t][2].x) / 3.0f;
-                s.c.y = (q[t][0].y + q[t][1].y + q[t][2].y) / 3.0f;
-                f32 dx = s.c.x - 160.0f, dy = s.c.y - 118.0f;
-                f32 l = MAX(sqrtf(SQ(dx) + SQ(dy)), 1.0f);
-                s.dir.x = dx / l;
-                s.dir.y = dy / l;
-                s.spin = Rand_CenteredFloat(9.0f);
-                s.at = 2.0f + l * 0.0012f; // (out from the middle)
-                s.chip = false;
-                sShards.push_back(s);
+
+    auto add = [](Vec2f a, Vec2f b, Vec2f c, s8 tex, Vec2f ua, Vec2f ub, Vec2f uc, const u8 ca[3], const u8 cb[3],
+                  const u8 cc[3]) {
+        Shard s;
+        s.p[0] = a;
+        s.p[1] = b;
+        s.p[2] = c;
+        s.uv[0] = ua;
+        s.uv[1] = ub;
+        s.uv[2] = uc;
+        for (s32 i = 0; i < 3; i++) {
+            s.col[0][i] = ca[i];
+            s.col[1][i] = cb[i];
+            s.col[2][i] = cc[i];
+        }
+        s.tex = tex;
+        s.c.x = (a.x + b.x + c.x) / 3.0f;
+        s.c.y = (a.y + b.y + c.y) / 3.0f;
+        f32 dx = s.c.x - 160.0f, dy = s.c.y - 118.0f;
+        f32 l = MAX(sqrtf(SQ(dx) + SQ(dy)), 1.0f);
+        s.dir.x = dx / l;
+        s.dir.y = dy / l;
+        s.spin = Rand_CenteredFloat(9.0f);
+        s.at = 2.0f + l * 0.0012f; // (out from the middle)
+        s.chip = false;
+        sShards.push_back(s);
+    };
+    static const u8 kBlack[3] = { 0, 0, 0 };
+    static const u8 kWhite[3] = { 255, 255, 255 };
+    // The black: a jittered grid over the screen, two triangles a cell
+    {
+        const s32 cols = 12, rows = 8;
+        Vec2f pt[rows + 1][cols + 1];
+        for (s32 r = 0; r <= rows; r++) {
+            for (s32 c = 0; c <= cols; c++) {
+                bool edge = (r == 0) || (r == rows) || (c == 0) || (c == cols);
+                pt[r][c].x = L - 4.0f + (R - L + 8.0f) * (f32)c / cols + (edge ? 0.0f : Rand_CenteredFloat(16.0f));
+                pt[r][c].y = -4.0f + 248.0f * (f32)r / rows + (edge ? 0.0f : Rand_CenteredFloat(12.0f));
             }
+        }
+        for (s32 r = 0; r < rows; r++) {
+            for (s32 c = 0; c < cols; c++) {
+                add(pt[r][c], pt[r][c + 1], pt[r + 1][c], -1, {}, {}, {}, kBlack, kBlack, kBlack);
+                add(pt[r][c + 1], pt[r + 1][c + 1], pt[r + 1][c], -1, {}, {}, {}, kBlack, kBlack, kBlack);
+            }
+        }
+    }
+    // The page: each of its tiles in eight pieces, its texture and shading with them
+    for (s32 c = 0; c < 3; c++) {
+        for (s32 r = 0; r < 5; r++) {
+            f32 x0 = -120.0f + 80.0f * c, y0 = 80.0f - 32.0f * r;
+            // (corners, the middles of its long edges, two points inside)
+            Vec2f q[8] = { { x0, y0 },
+                           { x0 + 40.0f, y0 },
+                           { x0 + 80.0f, y0 },
+                           { x0 + 80.0f, y0 - 32.0f },
+                           { x0 + 40.0f, y0 - 32.0f },
+                           { x0, y0 - 32.0f },
+                           { x0 + 18.0f + Rand_ZeroFloat(10.0f), y0 - 8.0f - Rand_ZeroFloat(16.0f) },
+                           { x0 + 52.0f + Rand_ZeroFloat(10.0f), y0 - 8.0f - Rand_ZeroFloat(16.0f) } };
+            static const s32 tris[8][3] = { { 0, 1, 6 }, { 0, 6, 5 }, { 5, 6, 4 }, { 6, 1, 7 },
+                                            { 6, 7, 4 }, { 1, 2, 7 }, { 2, 3, 7 }, { 7, 3, 4 } };
+            for (s32 t = 0; t < 8; t++) {
+                Vec2f sp[3], uv[3];
+                u8 col[3][3];
+                for (s32 i = 0; i < 3; i++) {
+                    const Vec2f& v = q[tris[t][i]];
+                    sp[i] = PagePoint(v.x, v.y, 2.0f * (f32)M_PI);
+                    uv[i] = { v.x - x0, y0 - v.y };
+                    PageColour(v.x, col[i]);
+                }
+                add(sp[0], sp[1], sp[2], (s8)(c * 5 + r), uv[0], uv[1], uv[2], col[0], col[1], col[2]);
+            }
+        }
+    }
+    // The big letters: each of their three parts in four
+    for (s32 k = 0; k < 3; k++) {
+        f32 x0 = GO_TEXT_X + 64.0f * k, y0 = GO_TEXT_Y;
+        Vec2f q[5] = { { x0, y0 }, { x0 + 64.0f, y0 }, { x0 + 64.0f, y0 + 32.0f }, { x0, y0 + 32.0f },
+                       { x0 + 22.0f + Rand_ZeroFloat(20.0f), y0 + 10.0f + Rand_ZeroFloat(12.0f) } };
+        static const s32 tris[4][3] = { { 0, 1, 4 }, { 1, 2, 4 }, { 2, 3, 4 }, { 3, 0, 4 } };
+        for (s32 t = 0; t < 4; t++) {
+            Vec2f sp[3], uv[3];
+            for (s32 i = 0; i < 3; i++) {
+                sp[i] = q[tris[t][i]];
+                uv[i] = { sp[i].x - x0, sp[i].y - y0 };
+            }
+            add(sp[0], sp[1], sp[2], (s8)(15 + k), uv[0], uv[1], uv[2], kWhite, kWhite, kWhite);
         }
     }
     // Chips: small bits breaking off along the cracks before it all goes
-    for (s32 i = 0; i < 26; i++) {
+    for (s32 i = 0; i < 40; i++) {
         const Crack& k = sCracks[(size_t)Rand_ZeroFloat((f32)sCracks.size() - 0.01f)];
-        f32 sz = 3.0f + Rand_ZeroFloat(5.0f);
+        f32 sz = 2.0f + Rand_ZeroFloat(5.0f);
         Shard s;
         s.c = { k.x1, k.y1 };
         s.p[0] = { k.x1 - sz, k.y1 - sz * 0.6f };
         s.p[1] = { k.x1 + sz, k.y1 - sz * 0.2f };
         s.p[2] = { k.x1 + Rand_CenteredFloat(sz), k.y1 + sz };
+        s.tex = -1;
         s.dir = { Rand_CenteredFloat(0.6f), 1.0f };
         s.spin = Rand_CenteredFloat(14.0f);
-        s.at = MAX(k.at, 0.0f) + 0.2f + Rand_ZeroFloat(0.4f);
+        s.at = MAX(k.at, 0.0f) + 0.2f + Rand_ZeroFloat(0.5f);
         s.chip = true;
+        // (the colour of what it's of: the page where the page is, else the black)
+        Vec2f a = PagePoint(-120.0f, 80.0f, 2.0f * (f32)M_PI), b = PagePoint(120.0f, -80.0f, 2.0f * (f32)M_PI);
+        bool onPage = (k.x1 > a.x) && (k.x1 < b.x) && (k.y1 > a.y) && (k.y1 < b.y);
+        u8 col[3] = { 0, 0, 0 };
+        if (onPage) {
+            PageColour((k.x1 - 160.0f) / ((b.x - a.x) / 240.0f), col);
+        }
+        for (s32 j = 0; j < 3; j++) {
+            for (s32 i = 0; i < 3; i++) {
+                s.col[j][i] = (u8)(col[i] * 0.6f);
+            }
+        }
         sShards.push_back(s);
+    }
+    // The light's flecks: from along the cracks, flung out as it breaks
+    for (s32 i = 0; i < 90; i++) {
+        const Crack& k = sCracks[(size_t)Rand_ZeroFloat((f32)sCracks.size() - 0.01f)];
+        Fleck f;
+        f32 dx = k.x1 - 160.0f, dy = k.y1 - 118.0f;
+        f32 l = MAX(sqrtf(SQ(dx) + SQ(dy)), 1.0f);
+        f32 sp = 80.0f + Rand_ZeroFloat(220.0f);
+        f.p = { k.x1, k.y1 };
+        f.v = { dx / l * sp + Rand_CenteredFloat(60.0f), dy / l * sp + Rand_CenteredFloat(60.0f) };
+        f.at = 2.0f + Rand_ZeroFloat(0.25f);
+        f.size = 1.0f + Rand_ZeroFloat(2.5f);
+        sFlecks.push_back(f);
     }
     sCracksL = L;
     sCracksR = R;
 }
 
-// Triangles, one colour each, through an orthographic view of the screen
+// Triangles, one colour each (or shaded from corner to corner, or textured), through an orthographic view of the
+// screen
 struct OverlayTris {
     Gfx** gfx;
     GraphicsContext* gfxCtx;
 
-    void Tri(Vec2f a, Vec2f b, Vec2f c, u8 r, u8 g, u8 bl, u8 al) {
-        if (al == 0) {
-            return;
-        }
+    void Raw(const Vec2f p[3], const Vec2f* uv, const u8 (*col)[3], u8 al) {
         Vtx* v = (Vtx*)Graph_Alloc(gfxCtx, sizeof(Vtx) * 3);
-        Vec2f p[3] = { a, b, c };
         for (s32 i = 0; i < 3; i++) {
             v[i].v.ob[0] = (s16)CLAMP(p[i].x * 4.0f, -32000.0f, 32000.0f);
             v[i].v.ob[1] = (s16)CLAMP(p[i].y * 4.0f, -32000.0f, 32000.0f);
             v[i].v.ob[2] = 0;
             v[i].v.flag = 0;
-            v[i].v.tc[0] = v[i].v.tc[1] = 0;
-            v[i].v.cn[0] = r;
-            v[i].v.cn[1] = g;
-            v[i].v.cn[2] = bl;
+            v[i].v.tc[0] = (uv != nullptr) ? (s16)(uv[i].x * 32.0f) : 0; // (s10.5)
+            v[i].v.tc[1] = (uv != nullptr) ? (s16)(uv[i].y * 32.0f) : 0;
+            v[i].v.cn[0] = col[i][0];
+            v[i].v.cn[1] = col[i][1];
+            v[i].v.cn[2] = col[i][2];
             v[i].v.cn[3] = al;
         }
         gSPVertex((*gfx)++, (uintptr_t)v, 3, 0);
         gSP1Triangle((*gfx)++, 0, 1, 2, 0);
+    }
+    void Tri(Vec2f a, Vec2f b, Vec2f c, u8 r, u8 g, u8 bl, u8 al) {
+        if (al == 0) {
+            return;
+        }
+        Vec2f p[3] = { a, b, c };
+        u8 col[3][3] = { { r, g, bl }, { r, g, bl }, { r, g, bl } };
+        Raw(p, nullptr, col, al);
     }
     void Quad(Vec2f a, Vec2f b, Vec2f c, Vec2f d, u8 r, u8 g, u8 bl, u8 al) {
         Tri(a, b, c, r, g, bl, al);
@@ -2321,6 +2542,31 @@ struct OverlayTris {
         }
         f32 nx = -dy / l * w * 0.5f, ny = dx / l * w * 0.5f;
         Quad({ x0 + nx, y0 + ny }, { x1 + nx, y1 + ny }, { x1 - nx, y1 - ny }, { x0 - nx, y0 - ny }, r, g, bl, al);
+    }
+    // a soft round glow: bright in its middle, nothing at its edge
+    void Glow(Vec2f at, f32 rad, u8 r, u8 g, u8 bl, u8 al) {
+        if (al == 0) {
+            return;
+        }
+        for (s32 i = 0; i < 12; i++) {
+            f32 a0 = (f32)i * 6.2832f / 12.0f, a1 = (f32)(i + 1) * 6.2832f / 12.0f;
+            Vtx* v = (Vtx*)Graph_Alloc(gfxCtx, sizeof(Vtx) * 3);
+            Vec2f p[3] = { at, { at.x + cosf(a0) * rad, at.y + sinf(a0) * rad },
+                           { at.x + cosf(a1) * rad, at.y + sinf(a1) * rad } };
+            for (s32 k = 0; k < 3; k++) {
+                v[k].v.ob[0] = (s16)CLAMP(p[k].x * 4.0f, -32000.0f, 32000.0f);
+                v[k].v.ob[1] = (s16)CLAMP(p[k].y * 4.0f, -32000.0f, 32000.0f);
+                v[k].v.ob[2] = 0;
+                v[k].v.flag = 0;
+                v[k].v.tc[0] = v[k].v.tc[1] = 0;
+                v[k].v.cn[0] = r;
+                v[k].v.cn[1] = g;
+                v[k].v.cn[2] = bl;
+                v[k].v.cn[3] = (k == 0) ? al : 0;
+            }
+            gSPVertex((*gfx)++, (uintptr_t)v, 3, 0);
+            gSP1Triangle((*gfx)++, 0, 1, 2, 0);
+        }
     }
 };
 
@@ -2342,6 +2588,15 @@ static void OverlayBegin(Gfx** gfx, GraphicsContext* gfxCtx, f32 L, f32 R) {
     gSPMatrix((*gfx)++, view, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 }
 
+// (back to plain shaded triangles, after textured ones)
+static void OverlayPlain(Gfx** gfx) {
+    gDPPipeSync((*gfx)++);
+    gDPSetCycleType((*gfx)++, G_CYC_1CYCLE);
+    gDPSetRenderMode((*gfx)++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
+    gDPSetCombineMode((*gfx)++, G_CC_SHADE, G_CC_SHADE);
+    gSPTexture((*gfx)++, 0, 0, 0, G_TX_RENDERTILE, G_OFF);
+}
+
 static void OverlayEnd(Gfx** gfx, PlayState* play) {
     // (the game's own view back for whatever draws after)
     gDPPipeSync((*gfx)++);
@@ -2349,39 +2604,73 @@ static void OverlayEnd(Gfx** gfx, PlayState* play) {
     gSPMatrix((*gfx)++, play->view.viewingPtr, G_MTX_PROJECTION | G_MTX_MUL | G_MTX_NOPUSH);
 }
 
-// The game's own Game Over page (the pause screen's square stone page with "Game Over" at its head: its fifteen
-// tiles, flat), and the big shimmering "GAME OVER" letters before it
-static void DrawGameOverPage(Gfx** gfx, PlayState* play, f32 alpha) {
-    static const char* sPage[15] = { gPauseSave00Tex,     gPauseSave01Tex, gPauseSave02Tex, gPauseSave03Tex, gPauseSave04Tex,
-                               gPauseGameOver10Tex, gPauseSave11Tex, gPauseSave12Tex, gPauseSave13Tex, gPauseSave14Tex,
-                               gPauseSave20Tex,     gPauseSave21Tex, gPauseSave22Tex, gPauseSave23Tex, gPauseSave24Tex };
-    u8 a = (u8)(CLAMP(alpha, 0.0f, 1.0f) * 255.0f);
-
-    if (a == 0) {
-        return;
-    }
+// Textures for the overlay's triangles: a page tile (its colours times the shading, as kaleido draws the page), or
+// one of the big letters' parts (in their colours: dark red, their glow orange)
+static void OverlayTexture(Gfx** gfx, s8 tex, u8 alpha) {
     gDPPipeSync((*gfx)++);
-    gDPSetCycleType((*gfx)++, G_CYC_1CYCLE);
-    gDPSetRenderMode((*gfx)++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
-    gDPSetCombineMode((*gfx)++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
-    gDPSetPrimColor((*gfx)++, 0, 0, 255, 255, 255, a);
-    for (s32 c = 0; c < 3; c++) {
-        for (s32 r = 0; r < 5; r++) {
-            s32 x = 40 + c * 80, y = 40 + r * 32;
-            gDPLoadTextureBlock((*gfx)++, sPage[c * 5 + r], G_IM_FMT_IA, G_IM_SIZ_8b, 80, 32, 0,
-                                G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK,
-                                G_TX_NOLOD, G_TX_NOLOD);
-            gSPTextureRectangle((*gfx)++, x << 2, y << 2, (x + 80) << 2, (y + 32) << 2, G_TX_RENDERTILE, 0, 0,
-                                1 << 10, 1 << 10);
-        }
+    gSPTexture((*gfx)++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+    if (tex < 15) {
+        gDPSetCombineMode((*gfx)++, G_CC_MODULATEIA, G_CC_MODULATEIA);
+        gDPLoadTextureBlock((*gfx)++, sGameOverPage[tex], G_IM_FMT_IA, G_IM_SIZ_8b, 80, 32, 0,
+                            G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD,
+                            G_TX_NOLOD);
+    } else {
+        gDPSetCombineLERP((*gfx)++, PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0, PRIMITIVE,
+                          ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0);
+        gDPSetPrimColor((*gfx)++, 0, 0, 30, 0, 0, alpha);
+        gDPSetEnvColor((*gfx)++, 255, 130, 0, 255);
+        gDPLoadTextureBlock((*gfx)++, sGameOverLetters[tex - 15], G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0,
+                            G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD,
+                            G_TX_NOLOD);
     }
 }
 
-static void DrawGameOverText(Gfx** gfx, PlayState* play, f32 alpha, s32 shake) {
+// The page as the pause screen shows it, turned "angle" (2 pi: facing you): its fifteen tiles, shaded
+static void DrawGameOverPage(Gfx** gfx, OverlayTris& o, f32 angle, f32 alpha, f32 dx) {
     u8 a = (u8)(CLAMP(alpha, 0.0f, 1.0f) * 255.0f);
-    s32 tx = 64 + shake, ty = 98;
+    f32 facing;
 
-    if (a == 0) {
+    PagePoint(0.0f, 0.0f, angle, &facing);
+    if ((a == 0) || (facing <= 0.02f)) {
+        return; // (edge on, or its back to you)
+    }
+    for (s32 c = 0; c < 3; c++) {
+        for (s32 r = 0; r < 5; r++) {
+            f32 x0 = -120.0f + 80.0f * c, y0 = 80.0f - 32.0f * r;
+            Vec2f corner[4] = { { x0, y0 }, { x0 + 80.0f, y0 }, { x0 + 80.0f, y0 - 32.0f }, { x0, y0 - 32.0f } };
+            Vec2f sp[4], uv[4] = { { 0, 0 }, { 80, 0 }, { 80, 32 }, { 0, 32 } };
+            u8 col[4][3];
+
+            for (s32 i = 0; i < 4; i++) {
+                sp[i] = PagePoint(corner[i].x, corner[i].y, angle);
+                sp[i].x += dx;
+                PageColour(corner[i].x, col[i]);
+            }
+            OverlayTexture(gfx, (s8)(c * 5 + r), a);
+            {
+                Vec2f p0[3] = { sp[0], sp[1], sp[2] }, u0[3] = { uv[0], uv[1], uv[2] };
+                u8 c0[3][3] = { { col[0][0], col[0][1], col[0][2] },
+                                { col[1][0], col[1][1], col[1][2] },
+                                { col[2][0], col[2][1], col[2][2] } };
+                o.Raw(p0, u0, c0, a);
+                Vec2f p1[3] = { sp[0], sp[2], sp[3] }, u1[3] = { uv[0], uv[2], uv[3] };
+                u8 c1[3][3] = { { col[0][0], col[0][1], col[0][2] },
+                                { col[2][0], col[2][1], col[2][2] },
+                                { col[3][0], col[3][1], col[3][2] } };
+                o.Raw(p1, u1, c1, a);
+            }
+        }
+    }
+    OverlayPlain(gfx);
+}
+
+// The big shimmering letters, as kaleido draws them (KaleidoScope_DrawGameOver): their colours going from orange
+// over to dark red with an orange glow as they come in ("fade" 0 to 1)
+static void DrawGameOverText(Gfx** gfx, PlayState* play, f32 fade, f32 y, s32 shake) {
+    f32 k = CLAMP(fade, 0.0f, 1.0f);
+    s32 tx = (s32)GO_TEXT_X + shake, ty = (s32)y;
+
+    if (k <= 0.0f) {
         return;
     }
     gDPPipeSync((*gfx)++);
@@ -2389,8 +2678,8 @@ static void DrawGameOverText(Gfx** gfx, PlayState* play, f32 alpha, s32 shake) {
     gDPSetRenderMode((*gfx)++, G_RM_PASS, G_RM_XLU_SURF2);
     gDPSetCombineLERP((*gfx)++, TEXEL1, TEXEL0, PRIM_LOD_FRAC, TEXEL0, 0, 0, 0, TEXEL0, PRIMITIVE, ENVIRONMENT, COMBINED,
                       ENVIRONMENT, COMBINED, 0, PRIMITIVE, 0);
-    gDPSetPrimColor((*gfx)++, 0, 80, 0, 0, 0, a);
-    gDPSetEnvColor((*gfx)++, 255, 0, 0, 255);
+    gDPSetPrimColor((*gfx)++, 0, 80, (u8)(255 + (30 - 255) * k), (u8)(130 - 130 * k), 0, (u8)(255.0f * k));
+    gDPSetEnvColor((*gfx)++, (u8)(30 + (255 - 30) * k), (u8)(130 * k), 0, 255);
     gDPLoadMultiBlock((*gfx)++, gGameOverP1Tex, 0, 0, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0, G_TX_WRAP | G_TX_NOMIRROR,
                       G_TX_WRAP | G_TX_NOMIRROR, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
     gDPLoadMultiBlock((*gfx)++, gGameOverMaskTex, 256, 1, G_IM_FMT_IA, G_IM_SIZ_8b, 64, 32, 0, G_TX_WRAP | G_TX_NOMIRROR,
@@ -2419,6 +2708,26 @@ static Vec2f ShardPoint(const Shard& s, s32 i, f32 u) {
     return { s.c.x + ox + (dx * cosf(ang) - dy * sinf(ang)) * k, s.c.y + oy + (dx * sinf(ang) + dy * cosf(ang)) * k };
 }
 
+static void DrawShard(Gfx** gfx, OverlayTris& o, const Shard& s, f32 u, u8 a, s8* bound) {
+    Vec2f p[3] = { ShardPoint(s, 0, u), ShardPoint(s, 1, u), ShardPoint(s, 2, u) };
+
+    if (s.tex >= 0) {
+        if (*bound != s.tex) {
+            OverlayTexture(gfx, s.tex, a);
+            *bound = s.tex;
+        } else if (s.tex >= 15) {
+            gDPSetPrimColor((*gfx)++, 0, 0, 30, 0, 0, a);
+        }
+        o.Raw(p, s.uv, s.col, a);
+    } else {
+        if (*bound != -1) {
+            OverlayPlain(gfx);
+            *bound = -1;
+        }
+        o.Raw(p, nullptr, s.col, a);
+    }
+}
+
 static void DrawTurnOverlay() {
     PlayState* play = gPlayState;
 
@@ -2429,12 +2738,15 @@ static void DrawTurnOverlay() {
     bool tower = play->sceneNum == SCENE_GANONDORF_BOSS;
     f32 half = OverlayHalfWidth();
     f32 L = 160.0f - half, R = 160.0f + half;
+    // As when Link falls (kaleido's Game Over): black, the big letters coming in (orange to dark red), then the page
+    // turning in under them as they rise to rest over it
     f32 black = !tower ? 0.0f : (sec < 0.0f) ? Smooth((sec + 2.5f) / 1.2f) : 1.0f;
-    // the big letters first, then the page (as when Link falls)
-    f32 text = !tower ? 0.0f : (sec < -1.0f) ? Smooth((sec + 2.1f) / 0.6f) : Smooth(1.0f - (sec + 1.0f) / 0.5f);
-    f32 page = !tower ? 0.0f : (sec < 2.0f) ? Smooth((sec + 1.0f) / 0.7f) : 0.0f;
+    f32 text = !tower ? 0.0f : Smooth((sec + 2.4f) / 1.1f);
+    f32 swing = !tower ? 0.0f : CLAMP((sec + 1.0f) / 0.55f, 0.0f, 1.0f);
+    f32 angle = 4.34f + (2.0f * (f32)M_PI - 4.34f) * swing;
+    f32 textY = 98.0f - (98.0f - GO_TEXT_Y) * swing;
     f32 white = 0.0f;
-    s32 shake = ((sec >= 0.0f) && (sec < 2.0f)) ? (s32)Rand_CenteredFloat(2.0f + sec * 2.0f) : 0;
+    s32 shake = ((sec >= 0.0f) && (sec < 2.0f)) ? (s32)Rand_CenteredFloat(1.0f + sec * 2.0f) : 0;
 
     if (tower) {
         if (sCracksFor != sTurn.gen) {
@@ -2463,31 +2775,46 @@ static void DrawTurnOverlay() {
         OverlayBegin(&OVERLAY_DISP, play->state.gfxCtx, L, R);
         o.Quad({ L - 2.0f, -2.0f }, { R + 2.0f, -2.0f }, { R + 2.0f, 242.0f }, { L - 2.0f, 242.0f }, 0, 0, 0,
                (u8)(black * 255.0f));
+        DrawGameOverPage(&OVERLAY_DISP, o, angle, swing, (f32)shake);
         OverlayEnd(&OVERLAY_DISP, play);
-        DrawGameOverText(&OVERLAY_DISP, play, text, shake);
-        DrawGameOverPage(&OVERLAY_DISP, play, page);
+        DrawGameOverText(&OVERLAY_DISP, play, text, textY, shake);
         if (sec >= 0.0f) {
             OverlayBegin(&OVERLAY_DISP, play->state.gfxCtx, L, R);
+            // (the light behind, swelling where it first struck)
+            {
+                f32 g = CLAMP(sec / 2.0f, 0.0f, 1.0f);
+                o.Glow({ 160.0f + shake, 118.0f }, 30.0f + 90.0f * g, 255, 235, 170, (u8)(60 + 150 * g));
+                if (sec > 0.6f) {
+                    o.Glow({ 112.0f + shake, 88.0f }, 20.0f + 50.0f * g, 255, 235, 170, (u8)(120 * g));
+                }
+                if (sec > 1.1f) {
+                    o.Glow({ 210.0f + shake, 150.0f }, 20.0f + 50.0f * g, 255, 235, 170, (u8)(120 * g));
+                }
+            }
             for (const Shard& s : sShards) {
                 if (!s.chip || (sec < s.at)) {
                     continue;
                 }
                 f32 u = sec - s.at;
                 o.Tri(s.p[0], s.p[1], s.p[2], 255, 250, 225, 255); // (the hole: light through it)
-                o.Tri(ShardPoint(s, 0, u), ShardPoint(s, 1, u), ShardPoint(s, 2, u), 10, 8, 8,
-                      (u8)(CLAMP(1.0f - u / 1.2f, 0.0f, 1.0f) * 255.0f));
+                Vec2f p[3] = { ShardPoint(s, 0, u), ShardPoint(s, 1, u), ShardPoint(s, 2, u) };
+                o.Raw(p, nullptr, s.col, (u8)(CLAMP(1.0f - u / 1.2f, 0.0f, 1.0f) * 255.0f));
             }
             for (const Crack& k : sCracks) {
                 if (sec < k.at) {
                     continue;
                 }
-                f32 grow = CLAMP((sec - k.at) / 0.035f, 0.0f, 1.0f);
+                f32 grow = CLAMP((sec - k.at) / 0.03f, 0.0f, 1.0f);
                 f32 x1 = k.x0 + (k.x1 - k.x0) * grow, y1 = k.y0 + (k.y1 - k.y0) * grow;
-                f32 age = sec - k.at;
-                f32 w = 1.2f + MIN(age, 1.5f) * 1.2f;
+                f32 age = MIN(sec - k.at, 1.6f);
+                f32 w = 0.8f + age * 1.1f;
+                f32 x0 = k.x0 + (f32)shake;
 
-                o.Line(k.x0 + (f32)shake, k.y0, x1 + (f32)shake, y1, w * 3.0f, 255, 210, 90, 70); // (its glow)
-                o.Line(k.x0 + (f32)shake, k.y0, x1 + (f32)shake, y1, w, 255, 255, 235, 255);
+                x1 += (f32)shake;
+                // (the light seeping through it: a wide soft glow, a gold edge, its white heart)
+                o.Line(x0, k.y0, x1, y1, w * 5.0f, 255, 190, 60, (u8)(25 + age * 30.0f));
+                o.Line(x0, k.y0, x1, y1, w * 2.2f, 255, 220, 120, (u8)(90 + age * 60.0f));
+                o.Line(x0, k.y0, x1, y1, w * 0.9f, 255, 255, 240, 255);
             }
             OverlayEnd(&OVERLAY_DISP, play);
         }
@@ -2499,27 +2826,54 @@ static void DrawTurnOverlay() {
         OverlayEnd(&OVERLAY_DISP, play);
     }
     if (tower && (sec >= 2.0f) && (sec < 3.6f)) {
-        // It breaks: the dark in pieces, flung out from the middle and falling away in front of the light
+        // It breaks: the dark, the page and the letters in pieces, flung out from the middle and falling away in
+        // front of the light, their broken edges lit; flecks of the light flung out with them
         OverlayBegin(&OVERLAY_DISP, play->state.gfxCtx, L, R);
+        s8 bound = -1;
+        for (s32 pass = 0; pass < 3; pass++) {
+            // (the black first, the page over it, the letters over that)
+            for (const Shard& s : sShards) {
+                if (s.chip || ((pass == 0) != (s.tex < 0)) || ((pass == 1) != ((s.tex >= 0) && (s.tex < 15))) ||
+                    ((pass == 2) != (s.tex >= 15))) {
+                    continue;
+                }
+                f32 u = MAX(sec - s.at, 0.0f);
+                u8 a = (u8)(CLAMP(1.0f - u / 1.3f, 0.0f, 1.0f) * 255.0f);
+                DrawShard(&OVERLAY_DISP, o, s, u, a, &bound);
+            }
+        }
+        if (bound != -1) {
+            OverlayPlain(&OVERLAY_DISP);
+        }
         for (const Shard& s : sShards) {
             if (s.chip) {
                 continue;
             }
             f32 u = MAX(sec - s.at, 0.0f);
-            u8 a = (u8)(CLAMP(1.0f - u / 1.3f, 0.0f, 1.0f) * 255.0f);
+            u8 a = (u8)(CLAMP(1.0f - u / 1.3f, 0.0f, 1.0f) * 200.0f);
             Vec2f p0 = ShardPoint(s, 0, u), p1 = ShardPoint(s, 1, u), p2 = ShardPoint(s, 2, u);
 
-            o.Tri(p0, p1, p2, 12, 10, 10, a);
-            // (its broken edges catch the light)
-            o.Line(p0.x, p0.y, p1.x, p1.y, 1.0f, 255, 230, 150, (u8)(a / 2));
-            o.Line(p1.x, p1.y, p2.x, p2.y, 1.0f, 255, 230, 150, (u8)(a / 2));
-            o.Line(p2.x, p2.y, p0.x, p0.y, 1.0f, 255, 230, 150, (u8)(a / 2));
+            o.Line(p0.x, p0.y, p1.x, p1.y, 1.2f, 255, 235, 160, a);
+            o.Line(p1.x, p1.y, p2.x, p2.y, 1.2f, 255, 235, 160, a);
+            o.Line(p2.x, p2.y, p0.x, p0.y, 1.2f, 255, 235, 160, a);
+        }
+        for (const Fleck& f : sFlecks) {
+            if (sec < f.at) {
+                continue;
+            }
+            f32 u = sec - f.at;
+            Vec2f p = { f.p.x + f.v.x * u, f.p.y + f.v.y * u + 40.0f * u * u };
+            u8 a = (u8)(CLAMP(1.0f - u / 1.4f, 0.0f, 1.0f) * 255.0f);
+            f32 sz = f.size * (1.0f + u);
+
+            o.Glow(p, sz * 3.0f, 255, 220, 120, (u8)(a / 2));
+            o.Quad({ p.x, p.y - sz }, { p.x + sz * 0.6f, p.y }, { p.x, p.y + sz }, { p.x - sz * 0.6f, p.y }, 255, 255,
+                   235, a);
         }
         OverlayEnd(&OVERLAY_DISP, play);
     }
     CLOSE_DISPS(play->state.gfxCtx);
 }
-
 
 // ---- The Legendary Hero: his cape of Light, his float, his speed, his sword's light ----
 static Vec3f sHeroShoulderL, sHeroShoulderR, sHeroBladeBase, sHeroBladeTip;
@@ -3094,8 +3448,10 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
         return;
     }
 
+    // (free to act: on his feet, not mid-swing, not knocked back. Not waiting out his flash after a hit: that kept him
+    // standing still right in front of Ganondorf, struck again and again by his Dark Aura or his body)
     bool ready = (hero->actor.bgCheckFlags & BGCHECKFLAG_GROUND) && (hero->meleeWeaponState == 0) &&
-                 (hero->knockbackType == 0) && (hero->invincibilityTimer <= 0) &&
+                 (hero->knockbackType == 0) &&
                  !(hero->stateFlags1 & (PLAYER_STATE1_DAMAGED | PLAYER_STATE1_IN_CUTSCENE)) &&
                  !(hero->stateFlags2 & PLAYER_STATE2_FROZEN) && !(hero->stateFlags3 & PLAYER_STATE3_PAUSE_ACTION_FUNC) &&
                  (sH.spin == 0);
@@ -3137,7 +3493,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
         // thrust when he stands on the floor
         if ((sH.specialCd == 0) && (sH.stunT == 0) && (sH.shockT == 0) && Tune("hero.specials", 1.0f, 0, 1)) {
             u8 art = HA_NONE;
-            f32 p2 = GdfTune("hero.phase2_special_chance", 0.05f) *
+            f32 p2 = GdfTune("hero.phase2_special_chance", 0.08f) *
                      ((hp * 4 <= sH.maxHealth) ? GdfTune("hero.phase2_desperate_rate", 1.5f) : 1.0f);
 
             if (sLightHero && (Rand_ZeroOne() < p2)) {
@@ -3237,15 +3593,21 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
                         if (d < 220.0f) {
                             to += (s16)((sH.strafe > 0) ? 0x1400 : -0x1400); // (in at an angle, round his guard)
                         }
-                        SafeStick(play, input, hero, to, (d > 250.0f) ? 127.0f : GdfTune("hero.close_in_speed", 90.0f));
+                        SafeStick(play, input, hero, to,
+                                  ((d > 250.0f) || sLightHero) ? 127.0f : GdfTune("hero.close_in_speed", 90.0f));
                     } else {
                         input->cur.stick_x = input->cur.stick_y = 0;
                         PadUtils_UpdateRelXY(input);
                         sH.melee = 1;
                         sH.meleeT = 0;
                         sH.nextSwing = 0;
-                        sH.combo = sLightHero ? (s16)(3 + (s32)Rand_ZeroFloat(2.99f))
-                                              : (s16)(2 + (s32)Rand_ZeroFloat(2.99f));
+                        if (sLightHero) {
+                            f32 lo = GdfTuneAt("hero.phase2_combo", 0, 4.0f);
+                            f32 hi = GdfTuneAt("hero.phase2_combo", 1, 6.0f);
+                            sH.combo = (s16)MAX(1.0f, lo + Rand_ZeroFloat(MAX(hi - lo, 0.0f) + 0.99f));
+                        } else {
+                            sH.combo = (s16)(2 + (s32)Rand_ZeroFloat(2.99f));
+                        }
                     }
                     break;
                 case 1: // the combo
@@ -3259,7 +3621,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
                         input->prev.button &= (u16)~BTN_B;
                         sH.combo--;
                         sH.nextSwing = (s16)(sH.meleeT + Tune(sLightHero ? "hero.phase2_combo_gap" : "hero.combo_gap",
-                                                              sLightHero ? 6.0f : 9.0f, 2, 60));
+                                                              sLightHero ? 4.0f : 9.0f, 2, 60));
                     }
                     sH.meleeT++;
                     if (sH.meleeT > 120) {
@@ -3267,16 +3629,25 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
                         sH.meleeT = 10;
                         sH.strafe = (Rand_ZeroOne() < 0.5f) ? 60 : -60;
                     } else if ((sH.combo <= 0) && ready) {
-                        sH.melee = 2;
-                        sH.meleeT = (s16)(10 + Rand_ZeroFloat(14.0f));
                         sH.strafe = (Rand_ZeroOne() < 0.5f) ? 60 : -60;
+                        if (sLightHero && (Rand_ZeroOne() < GdfTune("hero.phase2_step_skip", 0.5f))) {
+                            sH.melee = 0; // (the Legendary Hero: straight into the next combo)
+                        } else if (sLightHero) {
+                            f32 lo = GdfTuneAt("hero.phase2_step_frames", 0, 4.0f);
+                            f32 hi = GdfTuneAt("hero.phase2_step_frames", 1, 10.0f);
+                            sH.melee = 2;
+                            sH.meleeT = (s16)MAX(1.0f, lo + Rand_ZeroFloat(MAX(hi - lo, 0.0f)));
+                        } else {
+                            sH.melee = 2;
+                            sH.meleeT = (s16)(10 + Rand_ZeroFloat(14.0f));
+                        }
                     } else if (d > reach * 1.6f) {
                         sH.melee = 0; // (he got away)
                     }
                     break;
                 default: // a step round to one side, then in again
                     SafeStick(play, input, hero, (s16)(hero->actor.yawTowardsPlayer + ((sH.strafe > 0) ? 0x5000 : -0x5000)),
-                             GdfTune("hero.step_speed", 80.0f));
+                             sLightHero ? 127.0f : GdfTune("hero.step_speed", 80.0f));
                     if (--sH.meleeT <= 0) {
                         sH.melee = 0;
                     }
@@ -3450,12 +3821,17 @@ static void GdfHero_DrawArts(Player* hero, PlayState* play) {
     if (sH.chuPillarT > 0) {
         static Vec3f sTop;
         f32 k = MIN((f32)sH.chuPillarT / 12.0f, 1.0f);
+        f32 grow = MIN((f32)(sH.chuPillarMax - sH.chuPillarT) / 12.0f, 1.0f); // (coming down)
         Vec3f foot = sH.chuPillar;
+        f32 w = GdfTune("hero.chu_pillar_width", 0.07f);
 
         sTop = foot;
         sTop.y += 1500.0f;
-        DrawLightBeam(play, &sTop, foot, 0.045f * (0.5f + 0.5f * k), 255, 220, 90, (u8)(k * 255.0f),
-                      (f32)play->gameplayFrames * 0.25f);
+        foot.y = sTop.y - 1500.0f * grow;
+        DrawLightBeam(play, &sTop, foot, w * (0.5f + 0.5f * k) * (1.0f + 0.06f * Math_SinS(play->gameplayFrames * 0x1800)),
+                      255, 220, 90, (u8)(k * 255.0f), (f32)play->gameplayFrames * 0.25f);
+        DrawLightBeam(play, &sTop, foot, w * 0.45f * k, 255, 255, 230, (u8)(k * 255.0f),
+                      (f32)play->gameplayFrames * -0.4f);
     }
     {
         bool any = false;
@@ -3486,18 +3862,18 @@ static void GdfHero_DrawArts(Player* hero, PlayState* play) {
     {
         bool any = false;
         for (const Boulder& b : sBoulders) {
-            any = any || b.on;
+            any = any || (b.on && (b.delay == 0));
         }
         if (any) {
             OPEN_DISPS(play->state.gfxCtx);
             Gfx_SetupDL_25Opa(play->state.gfxCtx);
             POLY_OPA_DISP = Gfx_SetFog2(POLY_OPA_DISP, 255, 235, 150, 0, 0, 3000);
             for (const Boulder& b : sBoulders) {
-                if (!b.on) {
+                if (!b.on || (b.delay > 0)) {
                     continue;
                 }
-                f32 sc = GdfTune("hero.boulder_scale", 0.12f);
-                Matrix_Translate(b.pos.x, b.pos.y - 25.0f, b.pos.z, MTXMODE_NEW);
+                f32 sc = GdfTune("hero.boulder_scale", 0.6f);
+                Matrix_Translate(b.pos.x, b.pos.y - 25.0f * (sc / 0.12f), b.pos.z, MTXMODE_NEW);
                 Matrix_RotateY(b.spin, MTXMODE_APPLY);
                 Matrix_RotateX(b.spin * 1.3f, MTXMODE_APPLY);
                 Matrix_Scale(sc, sc, sc, MTXMODE_APPLY);

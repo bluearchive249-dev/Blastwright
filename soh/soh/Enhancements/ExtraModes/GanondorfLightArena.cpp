@@ -23,6 +23,9 @@
 #include <ship/resource/ResourceManager.h>
 #include <fast/resource/type/Vertex.h>
 #include <fast/lus_gbi.h>
+#include <fast/resource/type/DisplayList.h>
+#include <functional>
+#include <set>
 #include <spdlog/spdlog.h>
 #include "soh/resource/type/Array.h"
 
@@ -148,6 +151,52 @@ struct Folded {
 };
 std::vector<Folded> sFolded;
 
+// The points as the game's renderer reaches them: walking the model's own display list, each vertex load's points
+// (by the same pointer the renderer uses, a cached one once it has drawn it), so what's folded is what's drawn
+#define ARENA_PLATFORM_DL_BODY "scenes/shared/kenjyanoma_scene/kenjyanoma_room_0DL_001020"
+#define ARENA_SKY_DL_BODY "scenes/shared/kenjyanoma_scene/kenjyanoma_room_0DL_0103E0"
+std::vector<std::shared_ptr<Ship::IResource>> sFoldKeep; // (kept loaded while folded, so the points stay put)
+
+void ForEachDrawnVtx(const char* dlPath, const std::function<void(Vtx*)>& each) {
+    auto mgr = Ship::Context::GetRawInstance()->GetResourceManager();
+    auto res = std::dynamic_pointer_cast<Fast::DisplayList>(mgr->LoadResource(dlPath));
+    std::set<Vtx*> seen;
+
+    if (res == nullptr) {
+        SPDLOG_INFO("[GdfArena] no display list {}", dlPath);
+        return;
+    }
+    sFoldKeep.push_back(res);
+    std::vector<Gfx>& cmds = res->Instructions;
+    for (size_t i = 0; i + 1 < cmds.size(); i++) {
+        u32 op = (u32)(cmds[i].words.w0 >> 24) & 0xFF;
+
+        if (op != 0x32) { // (G_VTX_OTR_HASH: this command, then the points' hash)
+            continue;
+        }
+        uintptr_t offset = cmds[i].words.w1;
+        u64 hash = ((u64)(u32)cmds[i + 1].words.w0 << 32) + (u32)cmds[i + 1].words.w1;
+        u32 n = (u32)(cmds[i].words.w0 >> 12) & 0xFF;
+        Vtx* v;
+
+        if (offset > 0xFFFFF) {
+            v = (Vtx*)offset;
+        } else {
+            char* base = (char*)mgr->GetResourceRawPointer(hash);
+            if (base == nullptr) {
+                continue;
+            }
+            v = (Vtx*)(base + offset);
+        }
+        for (u32 k = 0; k < n; k++) {
+            if (seen.insert(&v[k]).second) {
+                each(&v[k]);
+            }
+        }
+        i++;
+    }
+}
+
 void FoldDaises(bool fold) {
     if (!fold) {
         for (Folded& f : sFolded) {
@@ -156,6 +205,7 @@ void FoldDaises(bool fold) {
             f.at->v.ob[2] = f.ob[2];
         }
         sFolded.clear();
+        sFoldKeep.clear();
         return;
     }
     if (!sFolded.empty()) {
@@ -166,26 +216,26 @@ void FoldDaises(bool fold) {
     f32 band0 = GdfTuneAt("arena.dais_band", 0, 600.0f);
     f32 band1 = GdfTuneAt("arena.dais_band", 1, 1400.0f);
     for (s32 which = 0; which < 2; which++) {
-        size_t count;
-        Vtx* vtx = (which == 0) ? PlatformVtx(&count) : SkyVtx(&count);
-
-        if (vtx == nullptr) {
-            continue;
-        }
-        for (size_t i = 0; i < count; i++) {
-            f32 r2 = SQ((f32)vtx[i].v.ob[0]) + SQ((f32)vtx[i].v.ob[2]);
+        ForEachDrawnVtx((which == 0) ? ARENA_PLATFORM_DL_BODY : ARENA_SKY_DL_BODY, [&](Vtx* v) {
+            f32 r2 = SQ((f32)v->v.ob[0]) + SQ((f32)v->v.ob[2]);
             bool dais = (which == 0) ? (r2 > SQ(keep)) : ((r2 > SQ(band0)) && (r2 < SQ(band1)));
 
             if (!dais) {
-                continue;
+                return;
             }
-            sFolded.push_back({ &vtx[i], { vtx[i].v.ob[0], vtx[i].v.ob[1], vtx[i].v.ob[2] } });
-            vtx[i].v.ob[0] = 0;
-            vtx[i].v.ob[1] = -2000;
-            vtx[i].v.ob[2] = 0;
-        }
+            sFolded.push_back({ v, { v->v.ob[0], v->v.ob[1], v->v.ob[2] } });
+            v->v.ob[0] = 0;
+            v->v.ob[1] = -2000;
+            v->v.ob[2] = 0;
+        });
     }
-    SPDLOG_INFO("[GdfArena] daises hidden: {} points folded", sFolded.size());
+    {
+        size_t count;
+        Vtx* own = PlatformVtx(&count);
+        void* drawn = Ship::Context::GetRawInstance()->GetResourceManager()->GetResourceRawPointer(ARENA_PLATFORM_VTX);
+        SPDLOG_INFO("[GdfArena] daises hidden: {} points folded (platform points: loaded {} drawn {} first {})",
+                    sFolded.size(), (void*)own, drawn, sFolded.empty() ? (void*)nullptr : (void*)sFolded[0].at);
+    }
 }
 
 // The Sages' daises: in the platform's model each is a flat disc of points round a middle one, all at one height,
@@ -335,8 +385,10 @@ extern "C" void GdfArena_MakeCollision(CollisionHeader* header) {
         }
         sTypes.assign(src->surfaceTypeList, src->surfaceTypeList + n);
         for (SurfaceType& t : sTypes) {
-            t.data[0] &= ~(u32)0x1FFF;     // (its camera setting and its exit)
-            t.data[1] &= ~(u32)0x1C000000; // (and the outer floor's extra bits)
+            // (data[0] is the game's second word: its exit and camera setting, and the outer floor's "floor
+            // property" 7, which makes Link, in the air over it, snap back to where he was each frame: the
+            // levitating that wouldn't move, and the water he couldn't fly out over)
+            t.data[0] &= ~((u32)0x1FFF | ((u32)0xF << 26));
         }
         header->surfaceTypeList = sTypes.data();
     }

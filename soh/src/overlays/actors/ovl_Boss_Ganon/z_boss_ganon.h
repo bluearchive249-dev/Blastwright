@@ -255,7 +255,10 @@ void BossGanon_Player_DrawHeroArmor(PlayState* play, MtxF* upper); // the Legend
 s32 BossGanon_Player_InDarkAura(void);
 void BossGanon_Player_StartTumble(s16 frames); // struck out of the air by the Legendary Hero's flight: down, stunned
 s32 BossGanon_Player_LightStunned(void);
+s32 BossGanon_Player_Tumbling(void);
 f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
+f32 BossGanon_Player_CrackDarkAura(PlayState* play, f32 amount);
+f32 BossGanon_Player_DarkAuraCrack(void);
 void BossGanon_Player_BreakDarkAura(PlayState* play, s16 lockout);
 s32 BossGanon_Player_IsHolding(void);
 s32 BossGanon_Player_InStance(void); // his sword or trident is out

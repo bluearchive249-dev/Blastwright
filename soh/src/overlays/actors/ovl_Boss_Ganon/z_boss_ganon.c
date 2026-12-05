@@ -16920,6 +16920,7 @@ void BossGanon_Player_Downed(BossGanon* this, PlayState* play) {
 // and glowing, then sinks slowly to the floor, lands, and kneels there panting with the light still crackling over
 // him, open to the Master Sword, until he gets up again (the game's BossGanon_Vulnerable, his way)
 void PlayAsGanondorf_StartLevitating(void);
+void BossGanon_Player_ResetAuraCrack(void);
 static s16 sGdfLightStunT = 0;     // frames he stays down (from the Hero: BossGanon_Player_StartLightStun)
 static u8 sGdfLightStunNew = false; // just struck: start it
 void BossGanon_Player_LightStun(BossGanon* this, PlayState* play);
@@ -16938,8 +16939,14 @@ void BossGanon_Player_StartTumble(s16 frames) {
     sGdfTumble = true;
 }
 
+s32 BossGanon_Player_Tumbling(void) {
+    return sGdfTumble;
+}
+
 s32 BossGanon_Player_LightStunned(void) {
-    return (sPlayerGanondorf != NULL) && (sPlayerGanondorf->actionFunc == BossGanon_Player_LightStun);
+    // (from the moment he's struck, before the stun itself starts, to the moment he's up from a tumble)
+    return sGdfLightStunNew || sGdfTumble ||
+           ((sPlayerGanondorf != NULL) && (sPlayerGanondorf->actionFunc == BossGanon_Player_LightStun));
 }
 
 // ---- Struck by his own light (a rally lost, his Big Magic returned) ----
@@ -17028,6 +17035,7 @@ void BossGanon_Player_ResetHeroStates(void) {
     sGdfBallShockT = 0;
     sGdfBallShockNew = false;
     sGdfCsStagger = 0;
+    BossGanon_Player_ResetAuraCrack();
 }
 
 static void BossGanon_Player_SetupLightStun(BossGanon* this, PlayState* play) {
@@ -18387,12 +18395,49 @@ f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink) {
     return gdf->playerAuraScale / GDF_AURA_MAX_SCALE;
 }
 
+// The Legendary Hero's Light Aura against it: not shrunk away at once, but cracked, a little more each moment he's
+// near, light seeping through the cracks (a crack's sound at each quarter), until it shatters (BreakDarkAura).
+// Let alone, it slowly mends; let go and raised again, the cracks are still there.
+static f32 sGdfAuraCrack = 0.0f; // 0 whole, 1 about to shatter
+static u8 sGdfAuraCrackStage = 0;
+static u32 sGdfAuraCrackedAt = 0;
+
+f32 BossGanon_Player_CrackDarkAura(PlayState* play, f32 amount) {
+    BossGanon* gdf = sPlayerGanondorf;
+    u8 stage;
+
+    if (!BossGanon_Player_InDarkAura()) {
+        return 0.0f;
+    }
+    sGdfAuraCrack = CLAMP(sGdfAuraCrack + amount, 0.0f, 1.0f);
+    sGdfAuraCrackedAt = play->gameplayFrames;
+    stage = (u8)(sGdfAuraCrack * 4.0f);
+    if (stage > sGdfAuraCrackStage) {
+        sGdfAuraCrackStage = stage;
+        Audio_PlayActorSound2(&gdf->actor, NA_SE_EV_ICE_BROKEN);
+        Audio_PlayActorSound2(&gdf->actor, NA_SE_EN_GANON_HIT_THUNDER);
+        BossGanonEff_SpawnShock(play, 1000.0f, GDF_SHOCK_DORF_YELLOW);
+    }
+    return sGdfAuraCrack;
+}
+
+void BossGanon_Player_ResetAuraCrack(void) {
+    sGdfAuraCrack = 0.0f;
+    sGdfAuraCrackStage = 0;
+}
+
+f32 BossGanon_Player_DarkAuraCrack(void) {
+    return sGdfAuraCrack;
+}
+
 void BossGanon_Player_BreakDarkAura(PlayState* play, s16 lockout) {
     BossGanon* gdf = sPlayerGanondorf;
 
     if (!BossGanon_Player_InDarkAura()) {
         return;
     }
+    sGdfAuraCrack = 0.0f;
+    sGdfAuraCrackStage = 0;
     sGdfAuraLockedUntil = play->gameplayFrames + (u32)MAX(lockout, 0);
     gdf->playerAuraScale = 0.0f;
     BossGanon_Player_SetupFloat(gdf, play);
@@ -18554,6 +18599,18 @@ void BossGanon_Player_DarkAura(BossGanon* this, PlayState* play) {
     if ((this->playerAuraTimer % 2) == 0) {
         BossGanonEff_SpawnShock(play, 700.0f, GDF_SHOCK_PLAYER_PURPLE);
     }
+    // Cracked by the Hero's light: his light crackling through it, the more the more cracked; mending slowly once
+    // he's not pressing it
+    if (sGdfAuraCrack > 0.0f) {
+        if (Rand_ZeroOne() < (sGdfAuraCrack * 0.35f)) {
+            BossGanonEff_SpawnShock(play, 700.0f, GDF_SHOCK_DORF_YELLOW);
+        }
+        if ((u32)(play->gameplayFrames - sGdfAuraCrackedAt) > 10) {
+            sGdfAuraCrack = MAX(sGdfAuraCrack - (1.0f / MAX(GdfTune("hero.light_aura_mend_frames", 300.0f), 1.0f)),
+                                0.0f);
+            sGdfAuraCrackStage = (u8)(sGdfAuraCrack * 4.0f);
+        }
+    }
     // The deadly aura's sound as in the tower intro, when he turns it on Link: the dark wave once (on the press, in
     // BossGanon_Player_SetupDarkAura), then its deep throbbing hum held as long as the aura is
     BossGanon_Player_Say(&this->actor, NA_SE_EN_GANON_DARKWAVE_M - SFX_FLAG);
@@ -18585,14 +18642,37 @@ static void BossGanon_Player_DrawDarkAura(BossGanon* this, PlayState* play) {
     gSPSegment(POLY_XLU_DISP++, 0x08,
                Gfx_TwoTexScrollEx(play->state.gfxCtx, 0, frames * -8, 0, 0x20, 0x40, 1, frames * -4, frames * -8,
                                   0x20, 0x20, -8, 0, -4, -8));
-    gDPSetPrimColor(POLY_XLU_DISP++, 0, 0, 100, 0, 200, (u8)this->playerAuraAlpha);
-    gDPSetEnvColor(POLY_XLU_DISP++, 130, 0, 0, 128);
+    {
+        // (cracked: it flickers, thins and pales, and shrinks a little)
+        f32 c = sGdfAuraCrack;
+        f32 flick = (c > 0.0f) ? (1.0f - c * 0.55f * Rand_ZeroOne()) : 1.0f;
+
+        gDPSetPrimColor(POLY_XLU_DISP++, 0, 0, (u8)(100 + 80 * c), (u8)(60 * c), 200,
+                        (u8)(this->playerAuraAlpha * flick));
+        gDPSetEnvColor(POLY_XLU_DISP++, (u8)(130 + 100 * c), (u8)(90 * c), 0, 128);
+        scale *= 1.0f - (0.2f * c);
+    }
 
     Matrix_Translate(this->actor.world.pos.x, this->actor.world.pos.y - 60.0f, this->actor.world.pos.z, MTXMODE_NEW);
     Matrix_RotateY(BINANG_TO_RAD((s16)(frames * 0x300)), MTXMODE_APPLY);
     Matrix_Scale(scale, scale * GDF_AURA_HEIGHT_SCALE, scale, MTXMODE_APPLY);
     gSPMatrix(POLY_XLU_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
     gSPDisplayList(POLY_XLU_DISP++, SEGMENTED_TO_VIRTUAL(gGanondorfVortexDL));
+
+    // The light through its cracks: the same vortex inside it, the Hero's gold-white, as strong as it's cracked
+    if (sGdfAuraCrack > 0.05f) {
+        f32 c = sGdfAuraCrack;
+
+        gDPPipeSync(POLY_XLU_DISP++);
+        gDPSetPrimColor(POLY_XLU_DISP++, 0, 0, 255, 255, 220, (u8)(200.0f * c * (0.6f + 0.4f * Rand_ZeroOne())));
+        gDPSetEnvColor(POLY_XLU_DISP++, 255, 200, 60, 128);
+        Matrix_Translate(this->actor.world.pos.x, this->actor.world.pos.y - 60.0f, this->actor.world.pos.z,
+                         MTXMODE_NEW);
+        Matrix_RotateY(BINANG_TO_RAD((s16)(frames * -0x500)), MTXMODE_APPLY);
+        Matrix_Scale(scale * 0.9f, scale * GDF_AURA_HEIGHT_SCALE * 0.95f, scale * 0.9f, MTXMODE_APPLY);
+        gSPMatrix(POLY_XLU_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+        gSPDisplayList(POLY_XLU_DISP++, SEGMENTED_TO_VIRTUAL(gGanondorfVortexDL));
+    }
 
     Matrix_Pop();
 

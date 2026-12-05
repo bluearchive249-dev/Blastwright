@@ -2161,7 +2161,8 @@ s32 Camera_Parallel1(Camera* camera) {
         f32 yNormal = (1.0f + PCT(OREG(46))) - (PCT(OREG(46)) * (68.0f / playerHeight));
 
         para1->yOffset = NEXTPCT * playerHeight * yNormal;
-        para1->distTarget = NEXTPCT * playerHeight * yNormal;
+        // (Ganondorf: further back, as when Z-targeting)
+        para1->distTarget = NEXTPCT * playerHeight * yNormal * PlayAsGanondorf_TargetCameraScale(camera->player);
         para1->pitchTarget = DEGF_TO_BINANG(NEXTSETTING);
         para1->yawTarget = DEGF_TO_BINANG(NEXTSETTING);
         para1->unk_08 = NEXTSETTING;
@@ -3167,7 +3168,7 @@ s32 Camera_Battle4(Camera* camera) {
         f32 yNormal = (1.0f + PCT(R_CAM_YOFFSET_NORM)) - (PCT(R_CAM_YOFFSET_NORM) * (68.0f / playerHeight));
 
         batt4->yOffset = NEXTPCT * playerHeight * yNormal;
-        batt4->rTarget = NEXTPCT * playerHeight * yNormal;
+        batt4->rTarget = NEXTPCT * playerHeight * yNormal * PlayAsGanondorf_TargetCameraScale(camera->player);
         batt4->pitchTarget = DEGF_TO_BINANG(NEXTSETTING);
         batt4->lerpUpdateRate = NEXTPCT;
         batt4->fovTarget = NEXTSETTING;

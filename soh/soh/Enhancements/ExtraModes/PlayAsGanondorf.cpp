@@ -366,9 +366,22 @@ static void UpdateLevitation(PlayState* play, Player* player, BossGanon* dorf) {
                                  PLAYER_STATE1_PARALLEL | PLAYER_STATE1_LOCK_ON_FORCED_TO_RELEASE);
     }
 
+    // Struck out of the air by the Hero's flight: no levitating through it, and none after it with L still held
+    // from before (once he's up, a fresh press of L is the player's choice)
+    static bool sNeedFreshL = false;
+    if (BossGanon_Player_Tumbling()) {
+        sNeedFreshL = true;
+        if (sLevitating) {
+            sLevitating = false;
+            sSoftLanding = false;
+        }
+    } else if (!up) {
+        sNeedFreshL = false;
+    }
+
     if (!sLevitating) {
         // (not while he's down from the Hero's light or his flight: once he's up again, it's the player's choice)
-        if (up && !notAllowed && BossGanon_Player_CanAct(&dorf->actor) && !GdfHero_GanondorfStunned() &&
+        if (up && !sNeedFreshL && !notAllowed && BossGanon_Player_CanAct(&dorf->actor) && !GdfHero_GanondorfStunned() &&
             !BossGanon_Player_LightStunned()) {
             sLevitating = true;
             sSoftLanding = false;
