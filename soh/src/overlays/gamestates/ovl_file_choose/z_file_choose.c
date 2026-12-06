@@ -27,6 +27,7 @@
 #include "soh/ResourceManagerHelpers.h"
 #include "soh/ShipUtils.h"
 #include <libultraship/bridge/consolevariablebridge.h>
+#include "soh/Enhancements/ExtraModes/GanondorfLegendLink.h"
 
 #define MIN_QUEST (ResourceMgr_GameHasOriginal() ? QUEST_NORMAL : QUEST_MASTER)
 #define MAX_QUEST QUEST_SPEEDRUN_MASTER
@@ -3152,6 +3153,8 @@ void FileChoose_Main(GameState* thisx) {
                             0, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK, G_TX_NOMASK,
                             G_TX_NOLOD, G_TX_NOLOD);
         gSPTextureRectangle(POLY_OPA_DISP++, 0x0168, 0x0330, 0x03A8, 0x0370, G_TX_RENDERTILE, 0, 0, 0x0400, 0x0400);
+        // SoH: Play as Ganondorf, Legendary Link Mode unlocked: how to play it, under the menu
+        GdfLegend_DrawFileSelectHint(this->state.gfxCtx, this->controlsAlpha);
     }
 
     // Draw rando save version warning over the controls text, but before the screen fill fade out
@@ -3379,6 +3382,8 @@ void FileChoose_Init(GameState* thisx) {
     this->questType[2] = MIN_QUEST;
     fileSelectSpoilerFileLoaded = false;
     CVarSetInteger(CVAR_GENERAL("OnFileSelectNameEntry"), 0);
+    // SoH: Play as Ganondorf: back from a Legendary Link Mode file, Ganondorf's systems back on
+    GdfLegend_Restore();
 
     SREG(30) = 1;
     osSyncPrintf("SIZE=%x\n", size);

@@ -21,6 +21,7 @@ extern "C" {
 #include "functions.h"
 #include "variables.h"
 #include "PlayAsGanondorf.h"
+#include "GanondorfLegendLink.h"
 extern PlayState* gPlayState;
 }
 
@@ -48,7 +49,8 @@ extern "C" int32_t GanondorfStart_IsGerudoFile(void) {
 extern "C" void GanondorfStart_InitNewSave(void) {
     sGerudoFile = false;
     sIntroShown = false;
-    if (!IsOptionOn()) {
+    // (a file named Link, with Legendary Link Mode unlocked: his own start, Link's)
+    if (!IsOptionOn() || GdfLegend_NameIsLink()) {
         return;
     }
     sGerudoFile = true;

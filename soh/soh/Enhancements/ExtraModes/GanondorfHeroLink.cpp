@@ -39,7 +39,10 @@ extern "C" {
 #include "GanondorfHeroLink.h"
 #include "GanondorfHeroTitle.h"
 #include "GanondorfRagdoll.h"
+#include "GanondorfLegendLink.h"
+#include "GanondorfLegendText.h"
 #include "overlays/actors/ovl_En_Ganon_Mant/z_en_ganon_mant.h"
+#include "overlays/actors/ovl_End_Title/z_end_title.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 extern PlayState* gPlayState;
 s32 Player_InflictDamage(PlayState* play, s32 damage);
@@ -225,6 +228,9 @@ struct Turn {
 };
 Turn sTurn;
 bool sLightHero = false; // the Hero is the Legendary Hero: phase 2
+// The fight fought fair: phase 2 reached through the turn at the tower top, not a fight picked from Malon's menu
+// (only that win unlocks Legendary Link Mode)
+bool sFairFight = false;
 
 // The six Sages' medallions, in the order he takes them in, and their colours
 const s16 sMedalGid[6] = { GID_MEDALLION_LIGHT, GID_MEDALLION_FOREST, GID_MEDALLION_FIRE,
@@ -3020,6 +3026,7 @@ void TurnHero(PlayState* play, Player* hero) {
     if ((sec >= 15.6f) && !sTurn.changed) {
         sTurn.changed = true;
         sLightHero = true;
+        sFairFight = !gGdfHeroFromMalon && !gGdfVictoryTest;
         sTurn.flash = 14;
         hero->actor.colChkInfo.health = (u8)Tune("hero.phase2_health", 64.0f, 1, 255);
         Sfx_PlaySfxCentered(NA_SE_EV_TRIFORCE_FLASH);
@@ -3766,6 +3773,112 @@ static void DrawFlurryTint() {
     CLOSE_DISPS(play->state.gfxCtx);
 }
 
+// ---- Legendary Link Mode unlocked: its pop-up after The End, in the Game Over's window ----
+// A texture of words (GanondorfLegendText.h), its colour the letters', its edge's colour dark round them; drawn in
+// strips of eight rows (each a load the hardware's texture memory holds)
+static void DrawWords(Gfx** gfx, const u8* tex, s32 w, s32 h, s32 x, s32 y, u8 r, u8 g, u8 b, u8 a, u8 er, u8 eg,
+                      u8 eb) {
+    if (a == 0) {
+        return;
+    }
+    gDPPipeSync((*gfx)++);
+    gDPSetCycleType((*gfx)++, G_CYC_1CYCLE);
+    gDPSetRenderMode((*gfx)++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
+    gDPSetCombineLERP((*gfx)++, PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0, PRIMITIVE,
+                      ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0);
+    gDPSetPrimColor((*gfx)++, 0, 0, r, g, b, a);
+    gDPSetEnvColor((*gfx)++, er, eg, eb, 255);
+    for (s32 row = 0; row < h; row += 8) {
+        gDPLoadTextureBlock((*gfx)++, &tex[row * w], G_IM_FMT_IA, G_IM_SIZ_8b, w, 8, 0, G_TX_NOMIRROR | G_TX_CLAMP,
+                            G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+        gSPTextureRectangle((*gfx)++, x << 2, (y + row) << 2, (x + w) << 2, (y + row + 8) << 2, G_TX_RENDERTILE, 0, 0,
+                            1 << 10, 1 << 10);
+    }
+}
+
+static s32 sPopT = -1;   // frames into the pop-up (-1 none yet, -2 closed)
+static s32 sPopClose = 0; // frames into its closing
+static s32 sEndUp = 0;   // frames The End has been up
+
+static void DrawLegendPopup() {
+    PlayState* play = gPlayState;
+
+    if (play == nullptr) {
+        return;
+    }
+    // The End, up in the castle courtyard (the game's last screen)
+    EndTitle* end = nullptr;
+    for (Actor* a = play->actorCtx.actorLists[ACTORCAT_ITEMACTION].head; a != nullptr; a = a->next) {
+        if ((a->id == ACTOR_END_TITLE) && (a->params != 1) && (a->update != nullptr)) {
+            end = (EndTitle*)a;
+        }
+    }
+    if (end == nullptr) {
+        sPopT = -1;
+        sEndUp = 0;
+        sPopClose = 0;
+        return;
+    }
+    if (sPopT == -2) {
+        return;
+    }
+    if (sPopT == -1) {
+        if (!GdfLegend_PopupDue()) {
+            return;
+        }
+        if (end->endAlpha >= 200) {
+            sEndUp++;
+        }
+        if (sEndUp < Tune("legend.popup_after", 90.0f, 0, 3000)) {
+            return;
+        }
+        sPopT = 0;
+        sPopClose = 0;
+        Sfx_PlaySfxCentered(NA_SE_SY_CORRECT_CHIME);
+    }
+    s32 t = sPopT++;
+    if (t == 60) {
+        GdfLegend_PopupShown(); // (seen: not again)
+    }
+    if ((t >= 60) && (sPopClose == 0) &&
+        CHECK_BTN_ANY(play->state.input[0].press.button, BTN_A | BTN_B | BTN_START)) {
+        sPopClose = 1;
+        Sfx_PlaySfxCentered(NA_SE_SY_DECIDE);
+    }
+    f32 close = 1.0f;
+    if (sPopClose > 0) {
+        close = 1.0f - (f32)sPopClose / 15.0f;
+        if (++sPopClose > 15) {
+            sPopT = -2;
+            return;
+        }
+    }
+    f32 sec = (f32)t / 20.0f;
+    f32 black = Smooth(sec / 0.6f) * close;
+    f32 swing = CLAMP((sec - 0.3f) / 0.55f, 0.0f, 1.0f);
+    f32 angle = 4.34f + (2.0f * (f32)M_PI - 4.34f) * swing;
+    f32 title = Smooth((sec - 0.8f) / 0.8f) * close;
+    f32 words = Smooth((sec - 1.4f) / 0.8f) * close;
+    f32 half = OverlayHalfWidth();
+    f32 L = 160.0f - half, R = 160.0f + half;
+
+    OPEN_DISPS(play->state.gfxCtx);
+    OverlayTris o = { &OVERLAY_DISP, play->state.gfxCtx };
+    OverlayBegin(&OVERLAY_DISP, play->state.gfxCtx, L, R);
+    o.Quad({ L - 2.0f, -2.0f }, { R + 2.0f, -2.0f }, { R + 2.0f, 242.0f }, { L - 2.0f, 242.0f }, 0, 0, 0,
+           (u8)(black * 160.0f));
+    DrawGameOverPage(&OVERLAY_DISP, o, angle, swing * close, 0.0f);
+    OverlayBegin(&OVERLAY_DISP, play->state.gfxCtx, L, R);
+    // (gold light behind the words, breathing)
+    o.Glow({ 160.0f, 82.0f }, 95.0f + 8.0f * sinf(sec * 3.0f), 255, 220, 120, (u8)(110.0f * title));
+    OverlayEnd(&OVERLAY_DISP, play);
+    DrawWords(&OVERLAY_DISP, sGdfLegendTitleTex, GDF_LEGENDTITLE_W, GDF_LEGENDTITLE_H,
+              (SCREEN_WIDTH - GDF_LEGENDTITLE_W) / 2, 62, 255, 225, 120, (u8)(255.0f * title), 70, 30, 0);
+    DrawWords(&OVERLAY_DISP, sGdfLegendPageTex, GDF_LEGENDPAGE_W, GDF_LEGENDPAGE_H,
+              (SCREEN_WIDTH - GDF_LEGENDPAGE_W) / 2, 124, 255, 250, 230, (u8)(255.0f * words), 40, 20, 10);
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
 // ---- The Legendary Hero: his cape of Light, his float, his speed, his sword's light ----
 static Vec3f sHeroShoulderL, sHeroShoulderR, sHeroBladeBase, sHeroBladeTip;
 static MtxF sHeroUpper;          // his upper body as drawn (for his armour)
@@ -3777,7 +3890,7 @@ static u32 sHeroSeen = 0;        // the last frame he was updated
 extern "C" void GdfHero_CapeLimb(PlayState* play, Player* hero, int limbIndex) {
     static Vec3f zero = { 0.0f, 0.0f, 0.0f };
 
-    if (!GdfHero_Is(&hero->actor)) {
+    if (!GdfHero_Is(&hero->actor) && !GdfLegend_IsPlayer(&hero->actor)) {
         return;
     }
     if (limbIndex == PLAYER_LIMB_UPPER) {
@@ -3803,7 +3916,9 @@ extern "C" void GdfHero_CapeLimb(PlayState* play, Player* hero, int limbIndex) {
 
 // The cape is his while he's the Legendary Hero, and here
 extern "C" s32 GdfHero_CapeKept(EnGanonMant* cape, PlayState* play) {
-    return sLightHero && (cape->actor.parent != nullptr) && (cape->actor.parent == sHeroActor) &&
+    // (Legendary Link Mode: the cape of Light is the player's)
+    bool legend = GdfLegend_IsPlayer(cape->actor.parent) && Tune("legend.cape", 1.0f, 0, 1);
+    return (sLightHero || legend) && (cape->actor.parent != nullptr) && (cape->actor.parent == sHeroActor) &&
            ((u32)(play->gameplayFrames - sHeroSeen) <= 2);
 }
 
@@ -3814,6 +3929,10 @@ extern "C" s32 GdfHero_CapePrepare(EnGanonMant* cape, PlayState* play) {
     // The Fire Mantle's own length, breadth and flare (fire.cape_*), brought down to his size (as Link's own cape is to
     // Ganondorf's: 3.5 to 9.5)
     f32 size = GdfTune("hero.cape_size", 3.5f / 9.5f);
+    // (Legendary Link Mode as a child: his size)
+    if ((hero != nullptr) && GdfLegend_IsPlayer(&hero->actor) && !LINK_IS_ADULT) {
+        size *= GdfTune("legend.child_cape_size", 0.68f);
+    }
     f32 jointLength = GdfTune("fire.cape_length", 19.0f) * size;
     f32 width = GdfTune("hero.cape_width", 1.15f);
     f32 backOffset = GdfTune("hero.cape_back", 1.5f);
@@ -3964,6 +4083,88 @@ static void SetLightTunic(PlayState* play) {
     gDPSetEnvColor(POLY_OPA_DISP++, (u8)GdfTuneAt("hero.phase2_tunic", 0, 235.0f),
                    (u8)GdfTuneAt("hero.phase2_tunic", 1, 238.0f), (u8)GdfTuneAt("hero.phase2_tunic", 2, 250.0f), 0);
     CLOSE_DISPS(play->state.gfxCtx);
+}
+
+// ---- Legendary Link Mode (GanondorfLegendLink.cpp): the Legendary Hero's look, on the player ----
+// After his update: the cape of Light kept on him, his sword's trail in gold and white, light running up his blade
+extern "C" void GdfHero_LegendLook(Player* player, PlayState* play) {
+    sHeroActor = &player->actor;
+    sHeroSeen = play->gameplayFrames;
+    if (Tune("legend.cape", 1.0f, 0, 1)) {
+        bool other = false; // (Link's own cape, Ganondorf's, any other: only one of these capes can be at once)
+        bool mine = false;
+        for (s32 cat = 0; cat < ACTORCAT_MAX; cat++) {
+            for (Actor* a = play->actorCtx.actorLists[cat].head; a != nullptr; a = a->next) {
+                if ((a->id == ACTOR_EN_GANON_MANT) && (a->update != nullptr)) {
+                    if (a->params == HERO_LIGHT_CAPE_PARAMS) {
+                        mine = true;
+                    } else {
+                        other = true;
+                    }
+                }
+            }
+        }
+        if (!mine && !other) {
+            Actor* cape = Actor_Spawn(&play->actorCtx, play, ACTOR_EN_GANON_MANT, player->actor.world.pos.x,
+                                      player->actor.world.pos.y, player->actor.world.pos.z, 0, 0, 0,
+                                      HERO_LIGHT_CAPE_PARAMS);
+            if (cape != nullptr) {
+                cape->parent = &player->actor;
+                cape->room = -1;
+                // (drawn after him: his shoulders are where he's just been drawn)
+                Actor_ChangeCategory(play, &play->actorCtx, cape, ACTORCAT_CHEST);
+            }
+        }
+    }
+    EffectBlure* blure = (EffectBlure*)Effect_GetByIndex(player->meleeWeaponEffectIndex);
+    if ((blure != nullptr) && Tune("legend.sword_light", 1.0f, 0, 1)) {
+        blure->p1StartColor = { 255, 255, 235, 255 };
+        blure->p2StartColor = { 255, 235, 140, 255 };
+        blure->p1EndColor = { 255, 225, 90, 0 };
+        blure->p2EndColor = { 255, 200, 60, 0 };
+    }
+    if ((sHeroLimbs & 4) && Tune("legend.sword_light", 1.0f, 0, 1) &&
+        ((play->gameplayFrames % (u32)Tune("hero.sword_glow_every", 2.0f, 1, 30)) == 0)) {
+        f32 u = Rand_ZeroOne();
+        Vec3f at = { sHeroBladeBase.x + (sHeroBladeTip.x - sHeroBladeBase.x) * u,
+                     sHeroBladeBase.y + (sHeroBladeTip.y - sHeroBladeBase.y) * u,
+                     sHeroBladeBase.z + (sHeroBladeTip.z - sHeroBladeBase.z) * u };
+        SparkleAt(play, &at, 255, 235, 150, 700);
+    }
+    sHeroLimbs &= ~4;
+}
+
+// Player_Draw, before he's drawn: the Light Arrow's gold about him, breathing (blazing, his Light Aura up)
+extern "C" s32 GdfHero_LegendFog(PlayState* play, Player* player) {
+    if (!GdfLegend_IsPlayer(&player->actor) || !Tune("legend.glow", 1.0f, 0, 1)) {
+        return false;
+    }
+    OPEN_DISPS(play->state.gfxCtx);
+    POLY_OPA_DISP = Gfx_SetFog2(POLY_OPA_DISP, 255, 235, 150, 0, 0,
+                                (GdfLegend_AuraGlow() ? 3600 : 4600) -
+                                    (s32)(Math_CosS((s16)(play->gameplayFrames * 0x400)) * 500.0f));
+    CLOSE_DISPS(play->state.gfxCtx);
+    return true;
+}
+
+// Player_Draw, after he's drawn: his armour over his white tunic (on a child, brought down to his size)
+extern "C" void GdfHero_LegendArmor(PlayState* play, Player* player) {
+    if (!GdfLegend_IsPlayer(&player->actor)) {
+        return;
+    }
+    if ((sHeroLimbs & 8) && Tune("legend.armor", 1.0f, 0, 1) && (player->unk_6AD == 0)) { // (not in first person)
+        MtxF upper = sHeroUpper;
+        if (!LINK_IS_ADULT) {
+            f32 k = GdfTune("legend.child_armor_scale", 0.72f);
+            Matrix_Push();
+            Matrix_Put(&sHeroUpper);
+            Matrix_Scale(k, k, k, MTXMODE_APPLY);
+            Matrix_Get(&upper);
+            Matrix_Pop();
+        }
+        BossGanon_Player_DrawHeroArmor(play, &upper);
+    }
+    sHeroLimbs &= ~8;
 }
 
 namespace {
@@ -4119,7 +4320,8 @@ void RegisterHeroLink() {
     // The Legendary Hero's tunic: white
     REGISTER_VB_SHOULD(VB_APPLY_TUNIC_COLOR, {
         Actor* actor = va_arg(args, Actor*);
-        if (sLightHero && *should && GdfHero_Is(actor) && (gPlayState != nullptr)) {
+        if (*should && (gPlayState != nullptr) &&
+            ((sLightHero && GdfHero_Is(actor)) || (GdfLegend_IsPlayer(actor) && Tune("legend.tunic", 1.0f, 0, 1)))) {
             SetLightTunic(gPlayState);
             *should = false;
         }
@@ -4127,6 +4329,7 @@ void RegisterHeroLink() {
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayDrawEnd>([]() {
         DrawTurnOverlay();
         DrawFlurryTint();
+        DrawLegendPopup();
     });
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnSceneInit>([](int16_t scene) {
         ResetState();
@@ -4145,6 +4348,7 @@ void RegisterHeroLink() {
         if ((scene != SCENE_GANONDORF_BOSS) && (scene != SCENE_SASATEST)) {
             sTurn = Turn();
             sLightHero = false;
+            sFairFight = false;
         }
     });
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerUpdate>([]() {
@@ -4184,6 +4388,7 @@ void GdfHero_ArenaArrival(s32 withHero) {
         sPendingScene = SCENE_SASATEST;
         sArenaHero = true;
         sLightHero = true; // (the arena is phase 2's: the Legendary Hero)
+        sFairFight = false; // (straight to phase 2: not the whole fight)
     }
 }
 
@@ -5164,7 +5369,12 @@ extern "C" s32 GdfHero_Fallen(Player* hero, PlayState* play) {
         } else {
             play->nextEntranceIndex = ENTR_CHAMBER_OF_THE_SAGES_0;
             gSaveContext.nextCutsceneIndex = 0xFFF2;
+            // Won fair and square (the whole fight, from the tower top): Legendary Link Mode unlocked
+            if (sFairFight && sLightHero && !gGdfVictoryTest) {
+                GdfLegend_Unlock();
+            }
         }
+        sFairFight = false;
         gGdfHeroFromMalon = false;
         play->transitionTrigger = TRANS_TRIGGER_START;
         play->transitionType = TRANS_TYPE_FADE_WHITE;

@@ -27,6 +27,7 @@
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 #include "soh/Enhancements/ExtraModes/PlayAsGanondorf.h"
 #include "soh/Enhancements/ExtraModes/GanondorfInvasion.h"
+#include "soh/Enhancements/ExtraModes/GanondorfLegendLink.h"
 #include "soh/Enhancements/Items/BeamosBlaster.h"
 #include "soh/Enhancements/randomizer/randomizer_entrance.h"
 #include "soh/Enhancements/randomizer/randomizer_grotto.h"
@@ -12373,6 +12374,8 @@ void Player_Update(Actor* thisx, PlayState* play) {
             PlayAsGanondorf_FilterInput(play, this, &input);
             // SoH: Play as Ganondorf, Invasion mode (his Dark Arts menu, banishment, curses on a Link)
             GdfInvasion_FilterLinkInput(play, &input);
+            // SoH: Play as Ganondorf, Legendary Link Mode (a file named Link: the Legendary Hero's arts on top of Link's)
+            GdfLegend_FilterInput(play, this, &input);
         }
 
         if (CVarGetFloat(CVAR_CHEAT("SpeedModifier.Value"), 1.0f) != 1.0f &&
@@ -12605,6 +12608,7 @@ void Player_Draw(Actor* thisx, PlayState* play2) {
         OverrideLimbDrawOpa overrideLimbDraw = Player_OverrideLimbDrawGameplayDefault;
         s32 lod;
         s32 pad;
+        s32 legendFog = false;
 
         if ((this->csAction != 0) || (Player_CheckHostileLockOn(this) && 0) || (this->actor.projectedPos.z < 160.0f)) {
             lod = 0;
@@ -12623,6 +12627,9 @@ void Player_Draw(Actor* thisx, PlayState* play2) {
             this->damageFlickerAnimCounter += CLAMP(50 - this->invincibilityTimer, 8, 40);
             POLY_OPA_DISP = Gfx_SetFog2(POLY_OPA_DISP, 255, 0, 0, 0, 0,
                                         4000 - (s32)(Math_CosS(this->damageFlickerAnimCounter * 256) * 2000.0f));
+        } else if (GdfHero_LegendFog(play, this)) {
+            // SoH: Play as Ganondorf, Legendary Link Mode: his gold glow
+            legendFog = true;
         }
 
         func_8002EBCC(&this->actor, play, 0);
@@ -12668,9 +12675,11 @@ void Player_Draw(Actor* thisx, PlayState* play2) {
 
         Player_DrawGameplay(play, this, lod, gCullBackDList, overrideLimbDraw);
 
-        if (this->invincibilityTimer > 0) {
+        if ((this->invincibilityTimer > 0) || legendFog) {
             POLY_OPA_DISP = Play_SetFog(play, POLY_OPA_DISP);
         }
+        // SoH: Play as Ganondorf, Legendary Link Mode: his armour over his white tunic
+        GdfHero_LegendArmor(play, this);
 
         if (this->stateFlags2 & PLAYER_STATE2_FROZEN) {
             f32 scale = (this->av1.actionVar1 >> 1) * 22.0f;

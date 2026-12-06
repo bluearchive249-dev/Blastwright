@@ -38,6 +38,7 @@ extern "C" {
 #include "overlays/actors/ovl_En_Ganon_Mant/z_en_ganon_mant.h"
 extern PlayState* gPlayState;
 }
+#include "soh/Enhancements/ExtraModes/GanondorfLegendLink.h"
 
 #define CVAR_CAPE(var) CVAR_ENHANCEMENT("GanonCape." var)
 #define CVAR_CAPE_ENABLED CVAR_CAPE("Enabled")
@@ -56,6 +57,10 @@ static bool sHeadValid = false;  // head matrix is from the frame currently bein
 static bool sCapeActive = false; // Link's cape exists this frame (used to hide his cap's tail)
 
 static bool ShouldWearCape() {
+    // ("Play as Ganondorf", Legendary Link Mode: he wears the Legendary Hero's cape of Light instead)
+    if (GdfLegend_Active()) {
+        return false;
+    }
     if (!CVarGetInteger(CVAR_CAPE_ENABLED, 0)) {
         return false;
     }
@@ -75,6 +80,10 @@ extern "C" void LinkGanonCape_RecordLimb(PlayState* play, Player* player, int li
     }
     if (play == NULL) {
         return;
+    }
+    // ("Play as Ganondorf", Legendary Link Mode: the player's shoulders and upper body for his cape and armour)
+    if (GdfLegend_Active()) {
+        GdfHero_CapeLimb(play, player, limbIndex);
     }
 
     if (limbIndex == PLAYER_LIMB_L_SHOULDER) {
