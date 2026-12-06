@@ -528,8 +528,8 @@ static void EnViewer_UpdateVillainStanding(EnViewer* this, PlayState* play, u8 t
                                                                          : gPlayerAnim_link_demo_get_itemA),
                                   1.0f, sVsState == 0);
     } else if (type == ENVIEWER_TYPE_9_GANONDORF) {
-        // Sealed away in the void: tumbling, flailing, as Ganondorf does there
-        EnViewer_VillainStandAnim(play, (LinkAnimationHeader*)gPlayerAnim_link_normal_fall_up, 1.0f, true);
+        // Sealed away in the void, cursing them all: fists clenched, straining, his body turned as Ganondorf's is
+        EnViewer_VillainStandAnim(play, (LinkAnimationHeader*)gPlayerAnim_link_magic_tame, 1.0f, true);
     } else {
         EnViewer_VillainStandAnim(play, (LinkAnimationHeader*)gPlayerAnim_link_normal_wait, 1.0f, true);
     }
@@ -1089,7 +1089,7 @@ static void EnViewer_DrawVillainStanding(EnViewer* this, PlayState* play) {
         Vec3s* root = &this->skin.skelAnime.jointTable[0];
         f32 s0 = this->actor.scale.x;
         f32 k = (type == ENVIEWER_TYPE_7_GANONDORF) ? GdfTune("villain.giant_scale", 7.2f)
-                                                    : GdfTune("villain.void_scale", 18.0f);
+                                                    : GdfTune("villain.void_scale", 15.5f);
 
         scale = 0.01f * (s0 / 0.1f) * k;
         if (type == ENVIEWER_TYPE_9_GANONDORF) {
@@ -1110,13 +1110,18 @@ static void EnViewer_DrawVillainStanding(EnViewer* this, PlayState* play) {
             Matrix_SetTranslateRotateYXZ(this->actor.world.pos.x, this->actor.world.pos.y, this->actor.world.pos.z,
                                          &this->actor.shape.rot);
             Matrix_Scale(s0, s0, s0, MTXMODE_APPLY);
-            Matrix_Translate(root->x, root->y, root->z, MTXMODE_APPLY); // (his hips)
+            Matrix_Translate(root->x + GdfTuneAt("villain.void_offset", 0, 0.0f),
+                             root->y + GdfTuneAt("villain.void_offset", 1, 0.0f),
+                             root->z + GdfTuneAt("villain.void_offset", 2, 0.0f), MTXMODE_APPLY); // (his hips)
             Matrix_Scale(scale / s0, scale / s0, scale / s0, MTXMODE_APPLY);
         }
         // (Link's own root: his hips at the origin there, not his feet)
         memcpy(joints, sVsJoints, sizeof(joints));
         if (type == ENVIEWER_TYPE_9_GANONDORF) {
             joints[0].x = joints[0].y = joints[0].z = 0;
+            // (his whole body turned as Ganondorf's is in the void: both skeletons run their bones along +X from the
+            // root, so Ganondorf's root turn stands Link the way Ganondorf stands, tumbling with him)
+            joints[1] = this->skin.skelAnime.jointTable[1];
         } else {
             joints[0].x = joints[0].z = 0;
         }
