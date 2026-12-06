@@ -38,12 +38,14 @@ extern "C" {
 #include "GanondorfDance.h"
 #include "GanondorfHeroLink.h"
 #include "GanondorfHeroTitle.h"
+#include "GanondorfRagdoll.h"
 #include "overlays/actors/ovl_En_Ganon_Mant/z_en_ganon_mant.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
 extern PlayState* gPlayState;
 s32 Player_InflictDamage(PlayState* play, s32 damage);
 void BossGanon_Player_ResetHeroStates(void);
 extern u8 gGdfHeroOrganAlpha;
+u8 gGdfVictoryTest = false; // (Malon's quick test of the victory scene: the Legendary Hero one blow from the end)
 u8 gGdfHeroFromMalon = false; // the fight was chosen from Malon's menu (GanondorfTravelMalon.cpp): won, back to her
 void Player_DrawGameplay(PlayState* play, Player* this_, s32 lod, Gfx* cullDList, OverrideLimbDrawOpa overrideLimbDraw);
 Actor* BossGanon_HeroIncomingBall(PlayState* play, Actor* hero, f32 range, s32* big);
@@ -57,6 +59,8 @@ s32 BossGanon_Player_MeleeAttacking(void);
 s32 BossGanon_Player_BladeSwinging(void);
 void BossGanon_Player_Clash(PlayState* play);
 extern Vec3f gGdfPoundPos;
+void BossGanon_Player_StartFinisherKick(PlayState* play, Vec3f* target);
+void BossGanon_Player_CastPose(void);
 extern u32 gGdfPoundFrame;
 s32 BossGanon2_Player_TailPos(Vec3f* out);
 s32 BossGanon2_Player_TailStunned(void);
@@ -183,6 +187,18 @@ struct HeroState {
     s8 tailSide = 1;        // (which way round him)
 };
 HeroState sH;
+
+// (Ganondorf's victory scene over the Legendary Hero: see VicBegin)
+#define VIC_SLOT (GDF_RAGDOLL_SLOTS - 1)
+struct Victory {
+    bool on = false, gone = false, done = false;
+    s16 step = 0, t = 0, cam = 0, doneT = 0;
+    s16 yaw = 0;          // the kick's way (off the edge)
+    Vec3f corpse{}, stand{}, edge{}, eye{}, at{}, side{};
+    f32 floorY = 0.0f, edgeD = 0.0f, fov = 60.0f;
+    bool overhead = false;
+};
+static Victory sVic;
 
 // ---- Phase 2's turn: from his Game Over to the Light arena, in time with the author's intro track ----
 // (seconds from the light breaking through, "0": the music's first beat; the fight starts as its loop does, at 22)
@@ -4177,9 +4193,17 @@ extern "C" s32 GdfHero_Is(Actor* actor) {
 
 extern "C" void GdfHero_Init(Player* hero, PlayState* play) {
     ResetState();
+    sVic = Victory();
     sH.maxHealth = sLightHero ? (u8)Tune("hero.phase2_health", 64.0f, 1, 255) : (u8)Tune("hero.health", 48.0f, 1, 255);
     sH.potions = (s8)Tune("hero.potions", 2.0f, 0, 9);
     sH.fairy = Tune("hero.fairy", 1.0f, 0, 1) != 0;
+    // (Malon's quick test of the victory scene: one blow from the end, no potions, no fairy)
+    if (gGdfVictoryTest && sLightHero) {
+        sH.maxHealth = 1;
+        sH.potions = 0;
+        sH.fairy = false;
+        sH.nayruUsed = true;
+    }
     hero->currentShield = PLAYER_SHIELD_MIRROR;
     hero->currentTunic = PLAYER_TUNIC_KOKIRI;
     hero->currentBoots = PLAYER_BOOTS_KOKIRI;
@@ -4284,7 +4308,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
     if (grounded) {
         sH.safe = hero->actor.world.pos;
         sH.safeOk = true;
-    } else if (sH.safeOk && (sH.act != HA_HOOK) && (sH.act != HA_CLIMB) &&
+    } else if (sH.safeOk && (sH.act != HA_HOOK) && (sH.act != HA_CLIMB) && !sVic.on && (sH.fallenT == 0) &&
                !(tower && (hero->actor.world.pos.y > sH.topY - GdfTune("tower.abyss", 1500.0f))) &&
                (hero->actor.world.pos.y < sH.safe.y - GdfTune("hero.rescue_drop", 300.0f))) {
         Vec3f at = sH.safe;
@@ -4773,6 +4797,288 @@ extern "C" s32 GdfHero_TakeHit(Player* hero, PlayState* play) {
     return true;
 }
 
+// ---- The Legendary Hero beaten: Ganondorf's victory ----
+// Seen from the side and a little low, Ganondorf walks over to Link's body, turns, and kicks it off the edge of the
+// platform. From overhead, Link tumbles away into the abyss (a ragdoll); once he's gone, the camera low at Ganondorf's
+// feet, looking up, closes in as he raises the Triforce and laughs.
+
+static Vec3f VicDir(s16 yaw) {
+    return { Math_SinS(yaw), 0.0f, Math_CosS(yaw) };
+}
+
+// How far the floor goes from `from` along `yaw` (to where it drops away), and whether a wall (a pillar) is in the way
+static f32 VicEdge(PlayState* play, Vec3f from, s16 yaw, f32 floorY, bool* blocked) {
+    Vec3f d = VicDir(yaw);
+    CollisionPoly* poly;
+    f32 dist = 3000.0f;
+
+    for (f32 x = 40.0f; x < 3000.0f; x += 20.0f) {
+        Vec3f probe = { from.x + d.x * x, floorY + 60.0f, from.z + d.z * x };
+        f32 y = BgCheck_EntityRaycastFloor1(&play->colCtx, &poly, &probe);
+
+        if ((y < floorY - 100.0f) || (y <= BGCHECK_Y_MIN + 1.0f)) {
+            dist = x;
+            break;
+        }
+    }
+    {
+        Vec3f a = { from.x, floorY + 70.0f, from.z };
+        Vec3f b = { from.x + d.x * (dist + 200.0f), floorY + 70.0f, from.z + d.z * (dist + 200.0f) };
+        Vec3f hit;
+        s32 bgId;
+
+        *blocked = BgCheck_EntityLineTest1(&play->colCtx, &a, &b, &hit, &poly, true, false, false, true, &bgId);
+    }
+    return dist;
+}
+
+// The kick's speed: high enough an arc to sail over the rim, far enough to land past the edge (the ragdoll's own
+// gravity and damping, played out)
+static Vec3f VicKickVel(f32 reach) {
+    f32 maxH = GdfTune("hero.victory_kick_max", 38.0f);
+    f32 vy = GdfTune("hero.victory_kick_up", 16.0f);
+
+    for (; vy < 80.0f; vy += 2.0f) {
+        f32 x = 0.0f, y = 0.0f, ux = 1.0f, uy = vy;
+
+        for (s32 f = 0; f < 400; f++) {
+            ux *= 0.985f;
+            uy = uy * 0.985f - 2.0f;
+            x += ux;
+            y += uy;
+            if (y < 0.0f) {
+                break;
+            }
+        }
+        if ((reach / MAX(x, 1.0f)) <= maxH) {
+            return { reach / MAX(x, 1.0f), vy, 0.0f };
+        }
+    }
+    return { maxH, vy, 0.0f };
+}
+
+static void VicCamera(PlayState* play, Vec3f eye, Vec3f at, f32 fov, f32 ease) {
+    if (sVic.cam == 0) {
+        sVic.cam = Play_CreateSubCamera(play);
+        if (sVic.cam == 0) {
+            return;
+        }
+        Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_WAIT);
+        Play_ChangeCameraStatus(play, sVic.cam, CAM_STAT_ACTIVE);
+        sVic.eye = eye;
+        sVic.at = at;
+        sVic.fov = fov;
+    }
+    if (ease >= 1.0f) {
+        sVic.eye = eye;
+        sVic.at = at;
+        sVic.fov = fov;
+    } else {
+        Math_ApproachF(&sVic.eye.x, eye.x, ease, 60.0f);
+        Math_ApproachF(&sVic.eye.y, eye.y, ease, 60.0f);
+        Math_ApproachF(&sVic.eye.z, eye.z, ease, 60.0f);
+        Math_ApproachF(&sVic.at.x, at.x, ease, 80.0f);
+        Math_ApproachF(&sVic.at.y, at.y, ease, 80.0f);
+        Math_ApproachF(&sVic.at.z, at.z, ease, 80.0f);
+        Math_ApproachF(&sVic.fov, fov, ease, 2.0f);
+    }
+    Play_CameraSetAtEye(play, sVic.cam, &sVic.at, &sVic.eye);
+    Play_CameraSetFov(play, sVic.cam, sVic.fov);
+}
+
+static void VicBegin(PlayState* play, Player* hero) {
+    Player* pl = GET_PLAYER(play);
+    Vec3f c = hero->actor.world.pos;
+    s16 yaw;
+    f32 best = 99999.0f;
+    s16 bestYaw = 0;
+
+    sVic = Victory();
+    sVic.on = true;
+    sVic.corpse = c;
+    sVic.floorY = c.y;
+    // Off the nearest edge (away from the middle), turned aside from any pillar in the way
+    yaw = ((SQ(c.x) + SQ(c.z)) > SQ(60.0f)) ? Math_Atan2S(c.z, c.x) : Math_Vec3f_Yaw(&pl->actor.world.pos, &c);
+    for (s32 k = 0; k < 24; k++) {
+        s16 y = (s16)(yaw + ((k % 2) ? 1 : -1) * ((k + 1) / 2) * 0x0555); // (0, +-7.5, +-15 ... degrees)
+        bool blocked;
+        f32 d = VicEdge(play, c, y, c.y, &blocked);
+
+        if (!blocked && (d + (f32)ABS((s16)(y - yaw)) * 0.02f < best)) {
+            best = d + (f32)ABS((s16)(y - yaw)) * 0.02f;
+            bestYaw = y;
+            sVic.edgeD = d;
+        }
+    }
+    if (best > 90000.0f) {
+        bool blocked;
+        bestYaw = yaw;
+        sVic.edgeD = VicEdge(play, c, yaw, c.y, &blocked);
+    }
+    sVic.yaw = bestYaw;
+    {
+        Vec3f d = VicDir(sVic.yaw);
+        f32 back = GdfTune("hero.victory_stand", 80.0f);
+
+        sVic.stand = { c.x - d.x * back, c.y, c.z - d.z * back };
+        sVic.edge = { c.x + d.x * sVic.edgeD, c.y, c.z + d.z * sVic.edgeD };
+        // the side camera: on the side of the kick the camera already is
+        Vec3f camEye = Play_GetCamera(play, CAM_ID_MAIN)->eye;
+        Vec3f perp = { d.z, 0.0f, -d.x };
+        if (((camEye.x - c.x) * perp.x + (camEye.z - c.z) * perp.z) < 0.0f) {
+            perp.x = -perp.x;
+            perp.z = -perp.z;
+        }
+        sVic.side = perp;
+    }
+    Player_SetCsAction(play, nullptr, 8);
+}
+
+// One frame of it; true once it's over
+static bool VicUpdate(PlayState* play, Player* hero) {
+    Player* pl = GET_PLAYER(play);
+    Vec3f d = VicDir(sVic.yaw);
+    Vec3f* gp = &pl->actor.world.pos;
+    s16 t = ++sVic.t;
+
+    Interface_ChangeHudVisibilityMode(HUD_VISIBILITY_NOTHING);
+    Letterbox_SetSizeTarget(32);
+    if (pl->csAction != 8) {
+        Player_SetCsAction(play, nullptr, 8);
+    }
+    pl->actor.velocity.x = pl->actor.velocity.z = 0.0f;
+
+    switch (sVic.step) {
+        case 0: { // he walks over to the body
+            f32 dist = Math_Vec3f_DistXZ(gp, &sVic.stand);
+            f32 speed = GdfTune("hero.victory_walk", 3.5f);
+            s16 to = Math_Vec3f_Yaw(gp, &sVic.stand);
+
+            if ((dist <= speed) || (t > 600)) {
+                gp->x = sVic.stand.x;
+                gp->z = sVic.stand.z;
+                pl->linearVelocity = 0.0f;
+                sVic.step = 1;
+                sVic.t = 0;
+            } else {
+                gp->x += Math_SinS(to) * speed;
+                gp->z += Math_CosS(to) * speed;
+                pl->linearVelocity = speed;
+                Math_ScaledStepToS(&pl->actor.shape.rot.y, to, 0x800);
+                pl->actor.world.rot.y = pl->yaw = pl->actor.shape.rot.y;
+            }
+            break;
+        }
+        case 1: // he turns to the edge, and kicks
+            pl->linearVelocity = 0.0f;
+            gp->x = sVic.stand.x;
+            gp->z = sVic.stand.z;
+            Math_ScaledStepToS(&pl->actor.shape.rot.y, sVic.yaw, 0x800);
+            pl->actor.world.rot.y = pl->yaw = pl->actor.shape.rot.y;
+            if (t == (s16)GdfTune("hero.victory_kick_at", 14.0f)) {
+                BossGanon_Player_StartFinisherKick(play, &sVic.corpse);
+            }
+            if (t == (s16)(GdfTune("hero.victory_kick_at", 14.0f) + GdfTune("hero.victory_kick_impact", 13.0f))) {
+                Vec3f v = VicKickVel(sVic.edgeD + GdfTune("hero.victory_kick_past", 260.0f));
+                Vec3f vel = { d.x * v.x, v.y, d.z * v.x };
+                Vec3f at = sVic.corpse;
+
+                at.y += 30.0f;
+                GdfRagdoll_BeginSlot(VIC_SLOT, &hero->actor, &vel);
+                Audio_PlayActorSound2(&hero->actor, NA_SE_IT_HAMMER_HIT);
+                Audio_PlayActorSound2(&hero->actor, NA_SE_PL_BODY_HIT);
+                EffectSsHitMark_SpawnFixedScale(play, 0, &at);
+                Actor_RequestQuakeAndRumble(&pl->actor, play, 4, 8);
+                sVic.step = 2;
+                sVic.t = 0;
+            }
+            break;
+        case 2: { // off he goes, and down
+            Vec3f root;
+
+            hero->actor.gravity = 0.0f;
+            hero->actor.velocity.y = 0.0f;
+            GdfRagdoll_StepSlot(play, VIC_SLOT);
+            if (GdfRagdoll_StateSlot(VIC_SLOT, &hero->actor) == 2) {
+                GdfRagdoll_AnchorSlot(play, VIC_SLOT, &root);
+                hero->actor.world.pos = hero->actor.prevPos = root;
+            }
+            root = hero->actor.world.pos;
+            // over the edge (or falling): the camera overhead, looking down after him
+            if (!sVic.overhead && (t > 6) &&
+                ((root.y < sVic.floorY - 40.0f) ||
+                 (((root.x - sVic.corpse.x) * d.x + (root.z - sVic.corpse.z) * d.z) > sVic.edgeD))) {
+                sVic.overhead = true;
+            }
+            if ((root.y < sVic.floorY - GdfTune("hero.victory_gone_depth", 1800.0f)) ||
+                (t > (s16)GdfTune("hero.victory_fall_max", 150.0f)) ||
+                ((GdfRagdoll_StateSlot(VIC_SLOT, &hero->actor) == 0) && (t > 30))) {
+                // gone into the abyss
+                sVic.gone = true;
+                GdfRagdoll_CancelSlot(VIC_SLOT);
+                hero->actor.world.pos = sVic.corpse;
+                hero->actor.world.pos.y -= 5000.0f;
+                sVic.step = 3;
+                sVic.t = 0;
+            }
+            break;
+        }
+        default: // his victory: up close from below, the Triforce raised, his laugh
+            pl->linearVelocity = 0.0f;
+            if (t == (s16)GdfTune("hero.victory_laugh_at", 12.0f)) {
+                BossGanon_Player_CastPose();
+            }
+            if (t > (s16)GdfTune("hero.victory_laugh_frames", 150.0f)) {
+                sVic.done = true;
+            }
+            break;
+    }
+
+    // The camera
+    if (sVic.step <= 1 || ((sVic.step == 2) && !sVic.overhead)) {
+        // the side, a little low
+        Vec3f mid = { (gp->x + sVic.corpse.x) * 0.5f, sVic.floorY, (gp->z + sVic.corpse.z) * 0.5f };
+        f32 sd = GdfTune("hero.victory_side_dist", 440.0f);
+        Vec3f eye = { mid.x + sVic.side.x * sd, sVic.floorY + GdfTune("hero.victory_side_height", 55.0f),
+                      mid.z + sVic.side.z * sd };
+        Vec3f at = { mid.x, sVic.floorY + GdfTune("hero.victory_side_at", 105.0f), mid.z };
+
+        VicCamera(play, eye, at, 60.0f, 0.12f);
+    } else if (sVic.step == 2) {
+        // overhead, above the edge, looking down after him
+        Vec3f eye = { sVic.edge.x - d.x * GdfTune("hero.victory_over_back", 160.0f),
+                      sVic.floorY + GdfTune("hero.victory_over_height", 650.0f),
+                      sVic.edge.z - d.z * GdfTune("hero.victory_over_back", 160.0f) };
+        Vec3f at = hero->actor.world.pos;
+
+        VicCamera(play, eye, at, 60.0f, (sVic.t < 3) ? 1.0f : 0.35f);
+    } else {
+        // low at his feet, in front of him, looking up; closing in
+        s16 face = pl->actor.shape.rot.y;
+        f32 u = MIN((f32)sVic.t / GdfTune("hero.victory_zoom_frames", 90.0f), 1.0f);
+        f32 dist = GdfTune("hero.victory_low_from", 330.0f) + (GdfTune("hero.victory_low_to", 170.0f) -
+                                                                GdfTune("hero.victory_low_from", 330.0f)) * u;
+        Vec3f eye = { gp->x + Math_SinS(face) * dist, sVic.floorY + GdfTune("hero.victory_low_height", 22.0f),
+                      gp->z + Math_CosS(face) * dist };
+        Vec3f at = { gp->x, sVic.floorY + GdfTune("hero.victory_low_at", 175.0f), gp->z };
+
+        VicCamera(play, eye, at, 52.0f - 14.0f * u, (sVic.t < 2) ? 1.0f : 0.5f);
+    }
+    return sVic.done;
+}
+
+static void VicEnd(PlayState* play) {
+    if (sVic.cam != 0) {
+        Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_ACTIVE);
+        Play_ClearCamera(play, sVic.cam);
+        sVic.cam = 0;
+    }
+    GdfRagdoll_CancelSlot(VIC_SLOT);
+    Player_SetCsAction(play, nullptr, 7);
+    Letterbox_SetSizeTarget(0);
+    sVic.on = false;
+}
+
 extern "C" s32 GdfHero_Fallen(Player* hero, PlayState* play) {
     s16 t = ++sH.fallenT;
     bool turn = Phase2Due(play); // (beaten in the tower: phase 2's turn, not the end)
@@ -4818,10 +5124,31 @@ extern "C" s32 GdfHero_Fallen(Player* hero, PlayState* play) {
     if (t == 70) {
         Audio_QueueSeqCmd(SEQ_PLAYER_BGM_MAIN << 24 | NA_BGM_BOSS_CLEAR);
     }
+    // The Legendary Hero beaten: Ganondorf's victory over his body, before the ending
+    bool victory = sLightHero && Tune("hero.victory", 1.0f, 0, 1);
+    if (victory) {
+        if ((t == (s16)Tune("hero.victory_start", 60.0f, 27, 2000)) && !sVic.on) {
+            VicBegin(play, hero);
+        }
+        if (sVic.on && !sVic.done) {
+            VicUpdate(play, hero);
+        }
+        if (sVic.on && sVic.done) {
+            sVic.doneT++;
+            if ((sVic.doneT == (s16)Tune("hero.victory_hold", 30.0f, 0, 600)) && !Tune("hero.ending", 1.0f, 0, 1)) {
+                VicEnd(play); // (no ending after it: his game goes on)
+            }
+        }
+        if (t > 30000) {
+            sH.fallenT = 100;
+        }
+    }
     // And the game's ending (as after Ganon: the Chamber of Sages, then the credits)
-    if ((t == (s16)Tune("hero.ending_after", 300.0f, 80, 3000)) && Tune("hero.ending", 1.0f, 0, 1) &&
-        (play->transitionTrigger == TRANS_TRIGGER_OFF)) {
+    if ((victory ? (sVic.on && sVic.done && (sVic.doneT == (s16)Tune("hero.victory_hold", 30.0f, 0, 600)))
+                 : (t == (s16)Tune("hero.ending_after", 300.0f, 80, 3000))) &&
+        Tune("hero.ending", 1.0f, 0, 1) && (play->transitionTrigger == TRANS_TRIGGER_OFF)) {
         // (a fight from Malon's menu: back to Link's house, the playthrough going on. Ganondorf's age is left as it is)
+        gGdfVictoryTest = false;
         if (gGdfHeroFromMalon) {
             play->nextEntranceIndex = ENTR_LINKS_HOUSE_CHILD_SPAWN;
             gSaveContext.nextCutsceneIndex = 0;
@@ -5019,6 +5346,10 @@ extern "C" void GdfHero_Draw(Player* hero, PlayState* play) {
     s32 age = gSaveContext.linkAge;
     u8 bItem = gSaveContext.equips.buttonItems[0];
     bool fog = false;
+
+    if (sVic.on && sVic.gone) {
+        return; // (gone into the abyss)
+    }
 
     OPEN_DISPS(play->state.gfxCtx);
     func_80093C80(play);

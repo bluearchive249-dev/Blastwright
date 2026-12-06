@@ -21,6 +21,7 @@ extern "C" {
 #include "GanondorfLightArena.h"
 extern PlayState* gPlayState;
 extern u8 gGdfHeroFromMalon;
+extern u8 gGdfVictoryTest;
 }
 
 namespace {
@@ -115,7 +116,13 @@ void Malon_Choose(TravelMalon* self, PlayState* play) {
             GoTo(play, ENTR_GANONDORF_BOSS_0, 0xFFEF); // the Hero at the tower top
         } else if (choice == 1) {
             gGdfHeroFromMalon = true;
+            gGdfVictoryTest = false;
             GdfArena_Enter(play, true); // the Hero in the Light arena
+        } else {
+            // A quick test of the victory scene: the Legendary Hero, one blow from the end
+            gGdfHeroFromMalon = true;
+            gGdfVictoryTest = true;
+            GdfArena_Enter(play, true);
         }
         return;
     }
@@ -218,7 +225,7 @@ void OnOpenText(uint16_t* textId, bool* loadFromMessageTable) {
                      .c_str());
     } else if (*textId == TEXT_MALON_FIGHTS) {
         ShowText((std::string("Choose where to fight him&") + CustomMessage::THREE_WAY_CHOICE() +
-                  "%gGanondorf's Tower&Legendary Hero's Arena&Goodbye%w")
+                  "%gGanondorf's Tower&Legendary Hero's Arena&The Victory (one blow)%w")
                      .c_str());
     } else {
         ShowText((std::string("Which one?&") + CustomMessage::THREE_WAY_CHOICE() +
