@@ -249,9 +249,10 @@ bool StillThere(PlayState* play, Actor* a) {
     return false;
 }
 
+// (locked on: the game keeps its lock-on actor only while he's locked on to it)
 Actor* Targeted(Player* p) {
     Actor* f = p->focusActor;
-    return ((p->stateFlags1 & PLAYER_STATE1_Z_TARGETING) && Hostile(f)) ? f : nullptr;
+    return Hostile(f) ? f : nullptr;
 }
 
 // The one he means: the one he's targeting, or the nearest in reach (those in front first)
@@ -1234,7 +1235,7 @@ void LevitateInput(PlayState* play, Player* p, Input* input) {
     bool down = CHECK_BTN_ALL(input->cur.button, BTN_Z);
     f32 speed = GdfTune("legend.levitate_rise", 6.0f);
 
-    if (CHECK_BTN_ALL(input->press.button, BTN_A)) {
+    if ((sL.art == LA_NONE) && CHECK_BTN_ALL(input->press.button, BTN_A)) {
         StopLevitating(play, p); // (let go: he floats down)
         return;
     }
@@ -1385,7 +1386,7 @@ void ReadMoves(PlayState* play, Player* p, Input* input) {
     // opens the Back Slice (B in it)
     bool hopping = (p->stateFlags2 & PLAYER_STATE2_HOPPING) != 0;
     if (hopping && !sL.wasHopping && CanArt(play, p)) {
-        s16 rel = (s16)(p->actor.world.rot.y - p->actor.shape.rot.y);
+        s16 rel = (s16)(p->yaw - p->actor.shape.rot.y); // (the hop's way: a quarter turn each side, half back)
         bool side = (ABS(rel) > 0x2000) && (ABS(rel) < 0x6000);
         bool threat = ((u32)(play->gameplayFrames - sThreatFrame) <= (u32)Tune("legend.flurry_window", 6.0f, 0, 60));
         Actor* foe = (threat && StillThere(play, sThreat)) ? sThreat : focus;
@@ -1478,13 +1479,23 @@ void Slow(PlayState* play, Player* p) {
     }
 }
 
-void ResetState() {
+// (keepWaits: a new scene, a new player actor; the specials' waits go on)
+void ResetState(bool keepWaits = false) {
+    s16 cd[SP_COUNT];
+    for (s32 i = 0; i < SP_COUNT; i++) {
+        cd[i] = sL.cd[i];
+    }
     for (Orb& b : sOrbs) {
         b.on = false;
     }
     sL = LegendState();
     sThreat = nullptr;
     sThreatFrame = 0;
+    if (keepWaits) {
+        for (s32 i = 0; i < SP_COUNT; i++) {
+            sL.cd[i] = cd[i];
+        }
+    }
 }
 
 // ---- The unlock, and the files it's for ----
@@ -1547,15 +1558,7 @@ void RegisterLegendLink() {
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnExitGame>(OnExitGame);
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnSceneInit>([](int16_t sceneNum) {
         (void)sceneNum;
-        // (a new scene: nothing carried over but the waits)
-        s16 cd[SP_COUNT];
-        for (s32 i = 0; i < SP_COUNT; i++) {
-            cd[i] = sL.cd[i];
-        }
-        ResetState();
-        for (s32 i = 0; i < SP_COUNT; i++) {
-            sL.cd[i] = cd[i];
-        }
+        ResetState(true); // (a new scene: nothing carried over but the waits)
     });
     // After Link's own update: his levitation's height, an art's, his look
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerUpdate>([]() {
@@ -1693,7 +1696,7 @@ extern "C" void GdfLegend_FilterInput(PlayState* play, Player* player, Input* in
         return;
     }
     if (sL.player != player) {
-        ResetState();
+        ResetState(true);
         sL.player = player;
     }
     sFilteredFrame = play->gameplayFrames + 1;
