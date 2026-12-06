@@ -1,0 +1,597 @@
+{
+"cards": [
+{
+"id": "c1",
+"area": "Ganondorf",
+"status": "done",
+"ver": "v1.0",
+"title": "Play as Ganondorf with his boss moveset",
+"notes": "Levitation (L/Z), magic ball, dark aura, sword, ground pound."
+},
+{
+"id": "c2",
+"area": "Ganondorf",
+"status": "done",
+"ver": "Nov",
+"title": "Fists stance: jab, cross, hook, uppercut, Warlock Punch",
+"notes": "D-Pad Left fourth stance; punches ragdoll people."
+},
+{
+"id": "c3",
+"area": "Ganondorf",
+"status": "done",
+"ver": "Nov",
+"title": "Curb stomp (R+B on the ground)",
+"notes": ""
+},
+{
+"id": "c4",
+"area": "Ganondorf",
+"status": "done",
+"ver": "v1.x",
+"title": "Trident moveset (C-Right throw and charge)",
+"notes": ""
+},
+{
+"id": "c5",
+"area": "Ganondorf",
+"status": "done",
+"ver": "v1.55",
+"title": "Trident finishes its whole flight even after a hit",
+"notes": ""
+},
+{
+"id": "c6",
+"area": "Ganondorf",
+"status": "done",
+"ver": "v1.54",
+"title": "Super armour during the B magic ball and the C-Right charge",
+"notes": ""
+},
+{
+"id": "c7",
+"area": "Ganondorf",
+"status": "done",
+"ver": "v1.54",
+"title": "Longer invulnerability after being hit",
+"notes": "ganondorf.hit_iframes"
+},
+{
+"id": "c8",
+"area": "Ganondorf",
+"status": "done",
+"ver": "v1.57",
+"title": "Strafe walk left/right while Z-targeting",
+"notes": "From your Mixamo strafe clips."
+},
+{
+"id": "c9",
+"area": "Ganondorf",
+"status": "done",
+"ver": "v1.50",
+"title": "Levitation blocked during the tumble until L is released",
+"notes": ""
+},
+{
+"id": "c10",
+"area": "Ganondorf",
+"status": "done",
+"ver": "v1.50",
+"title": "Z-target camera distance everywhere (enemies)",
+"notes": ""
+},
+{
+"id": "c11",
+"area": "Ganondorf",
+"status": "plan",
+"ver": "",
+"title": "Z-target camera distance for NPCs (blue cursor) too",
+"notes": "Offered in v1.60, not built yet."
+},
+{
+"id": "c12",
+"area": "Ganondorf",
+"status": "idea",
+"ver": "",
+"title": "Bind the organ to L3",
+"notes": ""
+},
+{
+"id": "c13",
+"area": "Ganondorf",
+"status": "idea",
+"ver": "",
+"title": "Flight and beast form cost magic (not in the final boss)",
+"notes": ""
+},
+{
+"id": "c14",
+"area": "Ganondorf",
+"status": "idea",
+"ver": "",
+"title": "Spells replace items: Evil Fire, Phantom Teleport, Dark Shield, Redead/Poe summons, Red Ice, Twin Beam",
+"notes": ""
+},
+{
+"id": "c15",
+"area": "Ganon form",
+"status": "done",
+"ver": "v1.x",
+"title": "Transform into Ganon",
+"notes": ""
+},
+{
+"id": "c16",
+"area": "Ganon form",
+"status": "done",
+"ver": "v1.54",
+"title": "Super armour in Ganon form",
+"notes": ""
+},
+{
+"id": "c17",
+"area": "Ganon form",
+"status": "done",
+"ver": "v1.54",
+"title": "Throw his sword like the trident (alternating arms)",
+"notes": ""
+},
+{
+"id": "c18",
+"area": "Ganon form",
+"status": "check",
+"ver": "v1.56",
+"title": "Faster sword slashes",
+"notes": "Unknown in the v1.59 checklist."
+},
+{
+"id": "c19",
+"area": "Ganon form",
+"status": "check",
+"ver": "v1.56",
+"title": "Sword and stomp damage as strong as the final-boss Ganon",
+"notes": "Unknown in the v1.59 checklist."
+},
+{
+"id": "c20",
+"area": "Ganon form",
+"status": "done",
+"ver": "v1.56",
+"title": "Only the tail is a weak point; tail hits stun him (~5 s)",
+"notes": ""
+},
+{
+"id": "c21",
+"area": "Ganon form",
+"status": "check",
+"ver": "v1.60",
+"title": "Hero works for the tail (goes round, two swings, backs off, dodges your attacks)",
+"notes": "Was too effective in v1.56."
+},
+{
+"id": "c22",
+"area": "Ganon form",
+"status": "check",
+"ver": "v1.59",
+"title": "B icon: Ganon's sword",
+"notes": "mods/gdf_bicon_ganonsword.bin, ships with every release."
+},
+{
+"id": "c23",
+"area": "Hero of Time (phase 1)",
+"status": "done",
+"ver": "v1.x",
+"title": "Hero of Time Link boss (Dark Link's fencing + bow, bombs, Din's Fire, Nayru's Love, potions, fairy)",
+"notes": ""
+},
+{
+"id": "c24",
+"area": "Hero of Time (phase 1)",
+"status": "done",
+"ver": "v1.33",
+"title": "Longshot (game's own tip and chain)",
+"notes": ""
+},
+{
+"id": "c25",
+"area": "Hero of Time (phase 1)",
+"status": "done",
+"ver": "v1.50",
+"title": "Link aggressive up close",
+"notes": ""
+},
+{
+"id": "c26",
+"area": "Hero of Time (phase 1)",
+"status": "done",
+"ver": "v1.54",
+"title": "Duel mode: trident vs Master Sword clash, recoil, counter",
+"notes": ""
+},
+{
+"id": "c27",
+"area": "Hero of Time (phase 1)",
+"status": "done",
+"ver": "v1.54",
+"title": "Taunt after the levitation-counter tumble (\"Ah ah ah\")",
+"notes": ""
+},
+{
+"id": "c28",
+"area": "Hero of Time (phase 1)",
+"status": "done",
+"ver": "v1.59",
+"title": "Adult Link with the Master Sword against Young Ganondorf (Malon)",
+"notes": ""
+},
+{
+"id": "c29",
+"area": "Legendary Hero (phase 2)",
+"status": "done",
+"ver": "v1.41",
+"title": "The turn: Game Over cracks into light, medallions absorbed, Legendary Hero rises",
+"notes": ""
+},
+{
+"id": "c30",
+"area": "Legendary Hero (phase 2)",
+"status": "done",
+"ver": "v1.50",
+"title": "Game Over shatter 1:1 with the game's page and letters",
+"notes": ""
+},
+{
+"id": "c31",
+"area": "Legendary Hero (phase 2)",
+"status": "check",
+"ver": "v1.60",
+"title": "Game Over page rests 3 s before it cracks",
+"notes": "hero.gameover_hold"
+},
+{
+"id": "c32",
+"area": "Legendary Hero (phase 2)",
+"status": "done",
+"ver": "v1.42",
+"title": "Cape of Light, collar of Light, Iron Knuckle metal, aura",
+"notes": ""
+},
+{
+"id": "c33",
+"area": "Legendary Hero (phase 2)",
+"status": "done",
+"ver": "v1.48",
+"title": "Hero levitates; counter tumbles Ganondorf out of the air",
+"notes": ""
+},
+{
+"id": "c34",
+"area": "Legendary Hero (phase 2)",
+"status": "done",
+"ver": "v1.50",
+"title": "Light Aura cracks the Dark Aura gradually",
+"notes": ""
+},
+{
+"id": "c35",
+"area": "Legendary Hero (phase 2)",
+"status": "done",
+"ver": "v1.50",
+"title": "Bombchu barrage from a pillar of light (longer spawn)",
+"notes": ""
+},
+{
+"id": "c36",
+"area": "Legendary Hero (phase 2)",
+"status": "done",
+"ver": "v1.51",
+"title": "Megaton Hammer of Justice: slam, boulders rise, hang, rocket",
+"notes": ""
+},
+{
+"id": "c37",
+"area": "Legendary Hero (phase 2)",
+"status": "done",
+"ver": "v1.42",
+"title": "Aether, Astra, the Sages' bind, desperation aura",
+"notes": ""
+},
+{
+"id": "c38",
+"area": "Legendary Hero (phase 2)",
+"status": "done",
+"ver": "v1.52",
+"title": "Helm Splitter",
+"notes": ""
+},
+{
+"id": "c39",
+"area": "Legendary Hero (phase 2)",
+"status": "done",
+"ver": "v1.52",
+"title": "Back Slice",
+"notes": ""
+},
+{
+"id": "c40",
+"area": "Legendary Hero (phase 2)",
+"status": "check",
+"ver": "v1.52",
+"title": "Mortal Draw",
+"notes": "Rare: only while his sword is sheathed."
+},
+{
+"id": "c41",
+"area": "Legendary Hero (phase 2)",
+"status": "done",
+"ver": "v1.52",
+"title": "Flurry Rush (slow-motion, tint)",
+"notes": ""
+},
+{
+"id": "c42",
+"area": "Legendary Hero (phase 2)",
+"status": "plan",
+"ver": "",
+"title": "Mirror Shield reflect",
+"notes": ""
+},
+{
+"id": "c43",
+"area": "Arenas & Tower",
+"status": "done",
+"ver": "v1.36",
+"title": "Light arena: Chamber of Sages platform x5, Temple of Time pillars, the sky",
+"notes": ""
+},
+{
+"id": "c44",
+"area": "Arenas & Tower",
+"status": "done",
+"ver": "v1.50",
+"title": "Levitate outside the Triforce and over the water",
+"notes": ""
+},
+{
+"id": "c45",
+"area": "Arenas & Tower",
+"status": "done",
+"ver": "v1.58",
+"title": "Medallions back, sitting in their frames",
+"notes": ""
+},
+{
+"id": "c46",
+"area": "Arenas & Tower",
+"status": "done",
+"ver": "v1.55",
+"title": "Tower: ground pound drops the tiles around the middle pillar, blasts Link back",
+"notes": ""
+},
+{
+"id": "c47",
+"area": "Arenas & Tower",
+"status": "done",
+"ver": "v1.59",
+"title": "Tower: Link climbs the middle pillar once and stays on top",
+"notes": ""
+},
+{
+"id": "c48",
+"area": "Looks & capes",
+"status": "done",
+"ver": "Nov",
+"title": "Iron Knuckle armour on the Goron/Zora tunics, knight helmet",
+"notes": ""
+},
+{
+"id": "c49",
+"area": "Looks & capes",
+"status": "done",
+"ver": "Nov",
+"title": "Flame cape and ice cape, collar, plumes, clasp, cape mount, tower-face emblem",
+"notes": ""
+},
+{
+"id": "c50",
+"area": "Looks & capes",
+"status": "done",
+"ver": "Nov",
+"title": "Equipment screen: Ganondorf, cape icons, Royal Cape / Fire Mantle / Ice Mantle",
+"notes": ""
+},
+{
+"id": "c51",
+"area": "Looks & capes",
+"status": "idea",
+"ver": "",
+"title": "Elemental cape from Twinrova's spells",
+"notes": ""
+},
+{
+"id": "c52",
+"area": "Looks & capes",
+"status": "idea",
+"ver": "",
+"title": "Hidden mantles in evil chests (12 Mantles of Amaras)",
+"notes": ""
+},
+{
+"id": "c53",
+"area": "Looks & capes",
+"status": "shelved",
+"ver": "",
+"title": "Mage robe and Poe Collector hood",
+"notes": ""
+},
+{
+"id": "c54",
+"area": "World & NPCs",
+"status": "done",
+"ver": "Nov",
+"title": "NPC dialogue rewrite (886 lines)",
+"notes": ""
+},
+{
+"id": "c55",
+"area": "World & NPCs",
+"status": "done",
+"ver": "v1.49",
+"title": "Zelda's courtyard: Link the corrupted light, Ganondorf the shadow",
+"notes": ""
+},
+{
+"id": "c56",
+"area": "World & NPCs",
+"status": "done",
+"ver": "v1.49",
+"title": "Mido's line and the Running Man's lines no longer cut short",
+"notes": ""
+},
+{
+"id": "c57",
+"area": "World & NPCs",
+"status": "check",
+"ver": "v1.49",
+"title": "Gerudo lines",
+"notes": ""
+},
+{
+"id": "c58",
+"area": "World & NPCs",
+"status": "done",
+"ver": "v1.50",
+"title": "Malon's menu (Young Ganondorf fights)",
+"notes": ""
+},
+{
+"id": "c59",
+"area": "World & NPCs",
+"status": "done",
+"ver": "Nov",
+"title": "Door kick void fixed; Dark Aura altitude fixed",
+"notes": ""
+},
+{
+"id": "c60",
+"area": "World & NPCs",
+"status": "check",
+"ver": "v1.9",
+"title": "Grab any boss with D-Pad Down",
+"notes": ""
+},
+{
+"id": "c61",
+"area": "World & NPCs",
+"status": "idea",
+"ver": "",
+"title": "Ganondorf's own lines in every conversation (greeting, replies, goodbye)",
+"notes": ""
+},
+{
+"id": "c62",
+"area": "Story & cutscenes",
+"status": "done",
+"ver": "Nov",
+"title": "Link as the villain: drawbridge escape on Epona with a Light Arrow",
+"notes": ""
+},
+{
+"id": "c63",
+"area": "Story & cutscenes",
+"status": "plan",
+"ver": "",
+"title": "Link as the villain: opening nightmare, courtyard window, Temple of Time, Ganon's Castle, ending",
+"notes": ""
+},
+{
+"id": "c64",
+"area": "Story & cutscenes",
+"status": "plan",
+"ver": "",
+"title": "Zelda's crystal cutscene",
+"notes": ""
+},
+{
+"id": "c65",
+"area": "Story & cutscenes",
+"status": "plan",
+"ver": "",
+"title": "Horse (see HorsePlan)",
+"notes": ""
+},
+{
+"id": "c66",
+"area": "Story & cutscenes",
+"status": "idea",
+"ver": "",
+"title": "Young Ganondorf campaign: Gerudo start, Training Grounds tutorial",
+"notes": ""
+},
+{
+"id": "c67",
+"area": "Story & cutscenes",
+"status": "idea",
+"ver": "",
+"title": "Temple of Light assault, Rauru boss, Triforce of Power",
+"notes": ""
+},
+{
+"id": "c68",
+"area": "Story & cutscenes",
+"status": "idea",
+"ver": "",
+"title": "Great Fairies become the Poe Sisters",
+"notes": ""
+},
+{
+"id": "c69",
+"area": "Map Editor & tools",
+"status": "done",
+"ver": "v1.10",
+"title": "Map Editor: custom areas, triggers",
+"notes": ""
+},
+{
+"id": "c70",
+"area": "Map Editor & tools",
+"status": "shelved",
+"ver": "",
+"title": "Map Editor: Map tab, flags, area look and sound, Terrain tab",
+"notes": "Paused."
+},
+{
+"id": "c71",
+"area": "Map Editor & tools",
+"status": "done",
+"ver": "v1.60",
+"title": "Ganondorf Workshop (this suite)",
+"notes": ""
+},
+{
+"id": "c72",
+"area": "Online",
+"status": "done",
+"ver": "Oct",
+"title": "Invasion mode over Anchor (Link vs invading Ganondorf)",
+"notes": ""
+},
+{
+"id": "c73",
+"area": "Menus & HUD",
+"status": "done",
+"ver": "Nov",
+"title": "B button shows the active mode's icon (light, trident, aura, fists)",
+"notes": ""
+},
+{
+"id": "c74",
+"area": "Menus & HUD",
+"status": "done",
+"ver": "Nov",
+"title": "Title screen version, file select sky, organ theme",
+"notes": ""
+}
+],
+"notes": ""
+}
