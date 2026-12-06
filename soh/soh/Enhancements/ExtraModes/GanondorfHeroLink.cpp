@@ -4191,6 +4191,11 @@ extern "C" s32 GdfHero_Is(Actor* actor) {
     return (actor != nullptr) && (actor->id == ACTOR_EN_TORCH2) && (actor->params == GDF_HERO_PARAMS);
 }
 
+// The victory scene's own camera: left as it's set (not raised for young Ganondorf's cutscene framing)
+extern "C" s32 GdfHero_OwnCamera(s16 camId) {
+    return sVic.on && (sVic.cam != 0) && (camId == sVic.cam);
+}
+
 extern "C" void GdfHero_Init(Player* hero, PlayState* play) {
     ResetState();
     sVic = Victory();
@@ -5056,13 +5061,14 @@ static bool VicUpdate(PlayState* play, Player* hero) {
         // low at his feet, in front of him, looking up; closing in
         s16 face = pl->actor.shape.rot.y;
         f32 u = MIN((f32)sVic.t / GdfTune("hero.victory_zoom_frames", 90.0f), 1.0f);
-        f32 dist = GdfTune("hero.victory_low_from", 330.0f) + (GdfTune("hero.victory_low_to", 170.0f) -
-                                                                GdfTune("hero.victory_low_from", 330.0f)) * u;
-        Vec3f eye = { gp->x + Math_SinS(face) * dist, sVic.floorY + GdfTune("hero.victory_low_height", 8.0f),
+        f32 dist = GdfTune("hero.victory_low_from", 420.0f) + (GdfTune("hero.victory_low_to", 270.0f) -
+                                                                GdfTune("hero.victory_low_from", 420.0f)) * u;
+        Vec3f eye = { gp->x + Math_SinS(face) * dist, sVic.floorY + GdfTune("hero.victory_low_height", 1.0f),
                       gp->z + Math_CosS(face) * dist };
-        Vec3f at = { gp->x, sVic.floorY + GdfTune("hero.victory_low_at", 160.0f), gp->z };
+        Vec3f at = { gp->x, sVic.floorY + GdfTune("hero.victory_low_at", 120.0f), gp->z };
 
-        VicCamera(play, eye, at, 52.0f - 14.0f * u, (sVic.t < 2) ? 1.0f : 0.5f);
+        VicCamera(play, eye, at, GdfTune("hero.victory_low_fov", 55.0f) - GdfTune("hero.victory_low_zoom", 6.0f) * u,
+                  (sVic.t < 2) ? 1.0f : 0.5f);
     }
     return sVic.done;
 }
