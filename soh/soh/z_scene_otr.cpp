@@ -451,7 +451,7 @@ s32 OTRScene_ExecuteCommands(PlayState* play, SOH::Scene* scene) {
     {
         size_t entrances = 0;
         size_t starts = 0;
-        const EntranceEntry* list = nullptr;
+        const SOH::EntranceEntry* list = nullptr;
 
         for (auto& c : scene->commands) {
             if (c == nullptr) {
