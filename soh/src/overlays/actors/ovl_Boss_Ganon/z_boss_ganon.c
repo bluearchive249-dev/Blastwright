@@ -13407,57 +13407,194 @@ static s32 BossGanon_Player_SwdKeepBack(PlayState* play, Vec3f* target) {
 // The cutscene's camera while the sword flies (PlayAsGanondorf_AdjustCutsceneView): from the side of its flight, the
 // pedestal, him and the wall all in view, until a moment after it's in the wall. Eased in and out of the cutscene's
 // own shot.
+// The Master Sword's own shots (over the game's cutscene camera, blended in and out):
+// - the pull: low from the side as he walks up to the stone; close on the kick; after the sword to the wall; the hole
+// - the return: on the wall as it tears free; after it to his hands; low before him, held overhead; low by the stone as
+//   he drives it home
+static f32 sGdfSwdCamW = 0.0f;
+static Vec3f sGdfSwdCamEye;
+static Vec3f sGdfSwdCamAt;
+static Vec3f sGdfSwdCamWantEye;
+static Vec3f sGdfSwdCamWantAt;
+static f32 sGdfSwdCamSide = 0.0f;
+static u8 sGdfSwdCamPrev = GDF_SWD_NONE;
+static s16 sGdfSwdCamAfter = 0;
+static s16 sGdfSwdCamShot = -1;
+
+// Off the line from a to b, on one side, `dist` out, `up` above `floor`
+static Vec3f BossGanon_Player_SwdSideEye(Vec3f* a, Vec3f* b, f32 dist, f32 back, f32 height) {
+    f32 lx = b->x - a->x;
+    f32 lz = b->z - a->z;
+    f32 len = MAX(sqrtf(SQ(lx) + SQ(lz)), 1.0f);
+    Vec3f m = { (a->x + b->x) * 0.5f, 0.0f, (a->z + b->z) * 0.5f };
+    Vec3f e;
+
+    lx /= len;
+    lz /= len;
+    e.x = m.x - lz * sGdfSwdCamSide * dist - lx * back;
+    e.y = height;
+    e.z = m.z + lx * sGdfSwdCamSide * dist - lz * back;
+    return e;
+}
+
 s32 BossGanon_Player_SwdKickView(PlayState* play, Vec3f* eye, Vec3f* at) {
-    Vec3f s;
-    Vec3f m;
-    Vec3f want;
+    BossGanon* g = sPlayerGanondorf;
+    Vec3f wantEye;
+    Vec3f wantAt;
+    Vec3f gp;
+    Vec3f stone;
     Vec3f hit;
     CollisionPoly* poly;
     s32 bgId;
-    f32 lx;
-    f32 lz;
-    f32 len;
-    f32 side;
-    f32 dist;
+    f32 h;
     f32 w;
+    s16 shot = -1;
 
-    if ((sGdfSwdShow < 0) || (sGdfSwd == NULL) || (play->sceneNum != SCENE_TEMPLE_OF_TIME)) {
+    if ((sGdfSwd == NULL) || (g == NULL) || (play->sceneNum != SCENE_TEMPLE_OF_TIME) || !GdfTune("swd.camera", 1.0f)) {
+        sGdfSwdCamW = 0.0f;
+        sGdfSwdCamShot = -1;
         return false;
     }
-    w = MIN(sGdfSwdShow / 6.0f, 1.0f) * CLAMP((GDF_SWD_SHOW_FRAMES - sGdfSwdShow) / 8.0f, 0.0f, 1.0f);
-    w = w * w * (3.0f - 2.0f * w);
-    if (w <= 0.0f) {
-        return false;
+    gp = g->actor.world.pos;
+    h = GdfTune("swd.cam_height", 190.0f) * (g->actor.scale.y / 0.01f); // (his height: young Ganondorf's is less)
+    stone = sGdfSwd->world.pos;
+    stone.y += GDF_SWD_LIFT;
+    if ((sGdfSwdCamPrev == GDF_SWD_THRUST) && (sGdfSwdState == GDF_SWD_NONE)) {
+        sGdfSwdCamAfter = (s16)GdfTune("swd.cam_after", 30.0f); // (held on the stone a moment once it's home)
     }
-    s.x = sGdfSwd->world.pos.x;
-    s.y = sGdfSwd->world.pos.y + GDF_SWD_LIFT;
-    s.z = sGdfSwd->world.pos.z;
-    lx = sGdfSwdHit.x - s.x;
-    lz = sGdfSwdHit.z - s.z;
-    len = MAX(sqrtf(SQ(lx) + SQ(lz)), 1.0f);
-    lx /= len;
-    lz /= len;
-    m.x = (s.x + sGdfSwdHit.x) * 0.5f;
-    m.y = (s.y + sGdfSwdHit.y) * 0.5f + 10.0f;
-    m.z = (s.z + sGdfSwdHit.z) * 0.5f;
-    // On the side the cutscene's camera was already on
-    side = (((eye->x - m.x) * -lz) + ((eye->z - m.z) * lx) >= 0.0f) ? 1.0f : -1.0f;
-    dist = MAX(len * 0.8f, 220.0f);
-    want.x = m.x - lz * side * dist - lx * len * 0.25f;
-    want.y = m.y + 70.0f;
-    want.z = m.z + lx * side * dist - lz * len * 0.25f;
-    // (not through the temple's walls)
-    if (BgCheck_EntityLineTest1(&play->colCtx, &m, &want, &hit, &poly, true, true, true, true, &bgId)) {
-        want.x = hit.x + (m.x - hit.x) * 0.12f;
-        want.y = hit.y + (m.y - hit.y) * 0.12f;
-        want.z = hit.z + (m.z - hit.z) * 0.12f;
+    sGdfSwdCamPrev = sGdfSwdState;
+    if (sGdfSwdCamAfter > 0) {
+        sGdfSwdCamAfter--;
     }
-    eye->x += (want.x - eye->x) * w;
-    eye->y += (want.y - eye->y) * w;
-    eye->z += (want.z - eye->z) * w;
-    at->x += (m.x - at->x) * w;
-    at->y += (m.y - at->y) * w;
-    at->z += (m.z - at->z) * w;
+
+    if (play->csCtx.state != CS_STATE_IDLE) {
+        if (!LINK_IS_ADULT && (sGdfSwdState == GDF_SWD_NONE) && (sGdfSwd->draw == BgTokiSwd_Draw) &&
+            (Math_Vec3f_DistXZ(&gp, &sGdfSwd->world.pos) < 400.0f)) {
+            shot = 0; // the walk up
+        } else if ((sGdfSwdState == GDF_SWD_KICK) && (sGdfSwdTimer <= GDF_SWD_KICK_CONTACT + 2)) {
+            shot = 1; // the kick
+        } else if (sGdfSwdState == GDF_SWD_KICK) {
+            shot = 2; // the flight
+        } else if ((sGdfSwdState == GDF_SWD_LODGED) && (sGdfSwdShow >= 0)) {
+            shot = 3; // the hole
+        } else if ((sGdfSwdState == GDF_SWD_SUMMON) && (sGdfSwdTimer < GDF_SWD_PULL_FRAMES + 3)) {
+            shot = 4; // tearing free
+        } else if (sGdfSwdState == GDF_SWD_SUMMON) {
+            shot = 5; // to his hands
+        } else if (sGdfSwdState == GDF_SWD_HELD) {
+            shot = 6; // held overhead
+        } else if ((sGdfSwdState == GDF_SWD_THRUST) || (sGdfSwdCamAfter > 0)) {
+            shot = 7; // home
+        }
+    }
+
+    if (shot >= 0) {
+        if (sGdfSwdCamW <= 0.0f) {
+            // a side for the whole scene: the one the game's camera is on
+            f32 lx = stone.x - gp.x;
+            f32 lz = stone.z - gp.z;
+
+            sGdfSwdCamSide = (((eye->x - gp.x) * -lz) + ((eye->z - gp.z) * lx) >= 0.0f) ? 1.0f : -1.0f;
+        }
+        switch (shot) {
+            case 0: {
+                f32 d = Math_Vec3f_DistXZ(&gp, &stone);
+
+                wantEye = BossGanon_Player_SwdSideEye(&gp, &stone, MAX(d * 0.9f, GdfTune("swd.cam_walk_dist", 300.0f)),
+                                                      0.0f, gp.y + GdfTune("swd.cam_low", 35.0f));
+                wantAt = (Vec3f){ (gp.x + stone.x) * 0.5f, gp.y + h * 0.55f, (gp.z + stone.z) * 0.5f };
+                break;
+            }
+            case 1:
+                wantEye = BossGanon_Player_SwdSideEye(&gp, &stone, GdfTune("swd.cam_kick_dist", 160.0f), -30.0f,
+                                                      stone.y + 15.0f);
+                wantAt = (Vec3f){ stone.x + (gp.x - stone.x) * 0.3f, stone.y + 10.0f, stone.z + (gp.z - stone.z) * 0.3f };
+                break;
+            case 2: {
+                f32 len = Math_Vec3f_DistXZ(&stone, &sGdfSwdHit);
+
+                wantEye = BossGanon_Player_SwdSideEye(&stone, &sGdfSwdHit, MAX(len * 0.8f, 220.0f), len * 0.25f,
+                                                      (stone.y + sGdfSwdHit.y) * 0.5f + 80.0f);
+                wantAt = sGdfSwdPos;
+                break;
+            }
+            case 3:
+            case 4:
+                wantEye = (Vec3f){ sGdfSwdHit.x + sGdfSwdHitNormal.x * GdfTune("swd.cam_wall_dist", 140.0f) -
+                                       sGdfSwdHitNormal.z * sGdfSwdCamSide * 45.0f,
+                                   sGdfSwdHit.y + 20.0f,
+                                   sGdfSwdHit.z + sGdfSwdHitNormal.z * GdfTune("swd.cam_wall_dist", 140.0f) +
+                                       sGdfSwdHitNormal.x * sGdfSwdCamSide * 45.0f };
+                wantAt = (shot == 3) ? sGdfSwdHit : sGdfSwdPos;
+                break;
+            case 5: {
+                Vec3f top = { gp.x, gp.y + h, gp.z };
+                f32 len = Math_Vec3f_DistXZ(&gp, &sGdfSwdHit);
+
+                wantEye = BossGanon_Player_SwdSideEye(&gp, &sGdfSwdHit, MAX(len * 0.7f, 260.0f), 0.0f, gp.y + h * 0.6f);
+                wantAt = sGdfSwdPos;
+                (void)top;
+                break;
+            }
+            case 6: {
+                s16 face = g->actor.shape.rot.y;
+                f32 d = GdfTune("swd.cam_held_dist", 280.0f);
+
+                wantEye = (Vec3f){ gp.x + Math_SinS(face) * d + Math_CosS(face) * sGdfSwdCamSide * 80.0f,
+                                   gp.y + GdfTune("swd.cam_low", 35.0f),
+                                   gp.z + Math_CosS(face) * d - Math_SinS(face) * sGdfSwdCamSide * 80.0f };
+                wantAt = (Vec3f){ gp.x, gp.y + h * 0.85f, gp.z };
+                break;
+            }
+            default: {
+                s16 yaw = (s16)(Math_Vec3f_Yaw(&stone, &gp) + (s16)(sGdfSwdCamSide * 0x2400));
+                f32 d = GdfTune("swd.cam_home_dist", 190.0f);
+
+                wantEye = (Vec3f){ stone.x + Math_SinS(yaw) * d, gp.y + GdfTune("swd.cam_home_low", 25.0f),
+                                   stone.z + Math_CosS(yaw) * d };
+                wantAt = (Vec3f){ (stone.x + gp.x) * 0.5f, stone.y + 45.0f, (stone.z + gp.z) * 0.5f };
+                break;
+            }
+        }
+        // (not through the temple's walls)
+        if (BgCheck_EntityLineTest1(&play->colCtx, &wantAt, &wantEye, &hit, &poly, true, true, true, true, &bgId)) {
+            wantEye.x = hit.x + (wantAt.x - hit.x) * 0.12f;
+            wantEye.y = hit.y + (wantAt.y - hit.y) * 0.12f;
+            wantEye.z = hit.z + (wantAt.z - hit.z) * 0.12f;
+        }
+        sGdfSwdCamWantEye = wantEye;
+        sGdfSwdCamWantAt = wantAt;
+        if ((sGdfSwdCamW <= 0.0f) || (sGdfSwdCamShot < 0)) {
+            sGdfSwdCamEye = wantEye;
+            sGdfSwdCamAt = wantAt;
+        }
+        sGdfSwdCamShot = shot;
+        sGdfSwdCamW = MIN(sGdfSwdCamW + 1.0f / 6.0f, 1.0f);
+    } else {
+        sGdfSwdCamW = MAX(sGdfSwdCamW - 1.0f / 8.0f, 0.0f);
+        if (sGdfSwdCamW <= 0.0f) {
+            sGdfSwdCamShot = -1;
+            return false;
+        }
+    }
+    // gliding between shots; snappier after a flying sword
+    {
+        f32 k = ((sGdfSwdCamShot == 2) || (sGdfSwdCamShot == 5)) ? 0.35f : GdfTune("swd.cam_ease", 0.18f);
+
+        sGdfSwdCamEye.x += (sGdfSwdCamWantEye.x - sGdfSwdCamEye.x) * k;
+        sGdfSwdCamEye.y += (sGdfSwdCamWantEye.y - sGdfSwdCamEye.y) * k;
+        sGdfSwdCamEye.z += (sGdfSwdCamWantEye.z - sGdfSwdCamEye.z) * k;
+        sGdfSwdCamAt.x += (sGdfSwdCamWantAt.x - sGdfSwdCamAt.x) * MIN(k * 1.6f, 1.0f);
+        sGdfSwdCamAt.y += (sGdfSwdCamWantAt.y - sGdfSwdCamAt.y) * MIN(k * 1.6f, 1.0f);
+        sGdfSwdCamAt.z += (sGdfSwdCamWantAt.z - sGdfSwdCamAt.z) * MIN(k * 1.6f, 1.0f);
+    }
+    w = sGdfSwdCamW * sGdfSwdCamW * (3.0f - 2.0f * sGdfSwdCamW);
+    eye->x += (sGdfSwdCamEye.x - eye->x) * w;
+    eye->y += (sGdfSwdCamEye.y - eye->y) * w;
+    eye->z += (sGdfSwdCamEye.z - eye->z) * w;
+    at->x += (sGdfSwdCamAt.x - at->x) * w;
+    at->y += (sGdfSwdCamAt.y - at->y) * w;
+    at->z += (sGdfSwdCamAt.z - at->z) * w;
     return true;
 }
 
