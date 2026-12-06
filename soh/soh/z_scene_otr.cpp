@@ -444,6 +444,36 @@ bool (*sceneCommands[])(PlayState*, SOH::ISceneCommand*) = {
 s32 OTRScene_ExecuteCommands(PlayState* play, SOH::Scene* scene) {
     SOH::SceneCommandID cmdCode;
 
+    // SoH: "Play as Ganondorf": an entrance whose spawn this layer doesn't have (young Ganondorf sent to a blue warp's
+    // landing that only the adult layer lists: Desert Colossus after Nabooru's Medallion, and the other Sages' warps
+    // out of the Chamber) read past the lists and left him unspawned (a crash). Such a spawn falls back to the layer's
+    // first instead
+    {
+        size_t entrances = 0;
+        size_t starts = 0;
+        const EntranceEntry* list = nullptr;
+
+        for (auto& c : scene->commands) {
+            if (c == nullptr) {
+                continue;
+            }
+            if ((int)c->cmdId == (int)SOH::SceneCommandID::SetEntranceList) {
+                auto* e = (SOH::SetEntranceList*)c.get();
+                entrances = e->entrances.size();
+                list = e->entrances.data();
+            } else if ((int)c->cmdId == (int)SOH::SceneCommandID::SetStartPositionList) {
+                starts = ((SOH::SetStartPositionList*)c.get())->startPositions.size();
+            }
+        }
+        if ((entrances > 0) && (starts > 0) &&
+            ((play->curSpawn < 0) || ((size_t)play->curSpawn >= entrances) ||
+             ((size_t)list[play->curSpawn].spawn >= starts))) {
+            SPDLOG_WARN("[Gdf] spawn {} not in this scene layer ({} entrances, {} starts): using spawn 0",
+                        play->curSpawn, entrances, starts);
+            play->curSpawn = 0;
+        }
+    }
+
     for (size_t i = 0; i < scene->commands.size(); i++) {
         auto sceneCmd = scene->commands[i];
 
