@@ -35,6 +35,7 @@ s32 PlayAsGanondorf_GetItemHoldPos(PlayState* play, Player* player, Vec3f* pos);
 // Used by the camera instead of Player_GetHeight, so it frames Ganondorf instead of Link.
 f32 PlayAsGanondorf_GetCameraHeight(Player* player);
 s32 PlayAsGanondorf_GanonSuperArmor(PlayState* play);
+Actor* PlayAsGanondorf_GanonActor(PlayState* play); // the player's Ganon (his form), if he's out
 s32 PlayAsGanondorf_IsGanonFormOut(PlayState* play); // Ganon's form is out (his sword on B)
 s32 PlayAsGanondorf_GanonTailOnly(PlayState* play); // Ganon's form: nothing hurts him but blows to his tail (till they stun him) // Ganon's form: struck, not staggered ("ganon.super_armor")
 f32 PlayAsGanondorf_TargetCameraScale(Player* player); // Z-targeting: the camera this much further back while he's out

@@ -61,6 +61,7 @@ extern u32 gGdfPoundFrame;
 s32 BossGanon2_Player_TailPos(Vec3f* out);
 s32 BossGanon2_Player_TailStunned(void);
 void BossGanon2_Player_TailStruck(PlayState* play);
+s32 BossGanon2_Player_Attacking(Actor* thisx);
 s32 PlayAsGanondorf_GanonTailOnly(PlayState* play);
 Actor* BossGanon_Player_Actor(void);
 f32 BossGanon_Player_PressDarkAura(PlayState* play, f32 shrink);
@@ -174,12 +175,20 @@ struct HeroState {
     bool tauntNext = false; // (Ganondorf tumbled out of the air by his flight: the taunt once he's down)
     f32 topY = -99999.0f;   // Ganondorf's Tower: the floor's height (the highest he's stood on there)
     s16 climbCd = 0;        // (just up: not straight into another climb)
+    s16 tailRest = 0;       // Ganon: frames he keeps back before going for the tail again
+    s16 tailSwings = 0;     // (swings at it this run)
+    s8 tailSide = 1;        // (which way round him)
 };
 HeroState sH;
 
 // ---- Phase 2's turn: from his Game Over to the Light arena, in time with the author's intro track ----
 // (seconds from the light breaking through, "0": the music's first beat; the fight starts as its loop does, at 22)
-#define TURN_PRE 50 // frames of Game Over before the light (2.5 s)
+// frames of Game Over before the light: 2.5 s of it coming in, then "hero.gameover_hold" seconds of it, whole and still,
+// to sink in, before it cracks
+static s32 TurnPre(void) {
+    return 50 + (s32)(GdfTune("hero.gameover_hold", 3.0f) * 20.0f);
+}
+#define TURN_PRE TurnPre()
 struct Turn {
     bool on = false;
     s32 f = 0;          // frames since it began
@@ -3526,9 +3535,10 @@ static void DrawTurnOverlay() {
     f32 L = 160.0f - half, R = 160.0f + half;
     // As when Link falls (kaleido's Game Over): black, the big letters coming in (orange to dark red), then the page
     // turning in under them as they rise to rest over it
-    f32 black = !tower ? 0.0f : (sec < 0.0f) ? Smooth((sec + 2.5f) / 1.2f) : 1.0f;
-    f32 text = !tower ? 0.0f : Smooth((sec + 2.4f) / 1.1f);
-    f32 swing = !tower ? 0.0f : CLAMP((sec + 1.0f) / 0.55f, 0.0f, 1.0f);
+    f32 lead = (f32)TURN_PRE / 20.0f; // (seconds from its start to the cracks)
+    f32 black = !tower ? 0.0f : (sec < 0.0f) ? Smooth((sec + lead) / 1.2f) : 1.0f;
+    f32 text = !tower ? 0.0f : Smooth((sec + lead - 0.1f) / 1.1f);
+    f32 swing = !tower ? 0.0f : CLAMP((sec + lead - 1.5f) / 0.55f, 0.0f, 1.0f);
     f32 angle = 4.34f + (2.0f * (f32)M_PI - 4.34f) * swing;
     f32 textY = 98.0f - (98.0f - GO_TEXT_Y) * swing;
     f32 white = 0.0f;
@@ -4486,28 +4496,89 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
         hero->actor.shape.rot.y = hero->actor.yawTowardsPlayer;
         Vec3f tail;
         if (ganonTail && BossGanon2_Player_TailPos(&tail) && (sH.spin == 0)) {
-            // Ganon: only his tail can be hurt. Round to it, and at it (his Z let go: facing it, not Ganon)
+            // Ganon: only his tail can be hurt. He has to work for it: round Ganon's side (not through his sword),
+            // a swing or two at it, then back off and wait; Ganon's own attacks drive him away
+            Actor* ganon = PlayAsGanondorf_GanonActor(play);
             Vec3f* at = &hero->actor.world.pos;
-            f32 dt = Math_Vec3f_DistXZ(at, &tail);
-            s16 yt = Math_Vec3f_Yaw(at, &tail);
+            Vec3f gpos = (ganon != nullptr) ? ganon->world.pos : GET_PLAYER(play)->actor.world.pos;
+            s16 gface = (ganon != nullptr) ? ganon->shape.rot.y : GET_PLAYER(play)->actor.shape.rot.y;
+            f32 dg = Math_Vec3f_DistXZ(at, &gpos);
+            s16 yg = Math_Vec3f_Yaw(&gpos, at); // (from Ganon to him)
+            s16 off = (s16)(yg - gface);        // 0: right in front of Ganon
+            f32 keep = GdfTune("ganon.tail_wait_range", 320.0f);
+            f32 run = GdfTune("ganon.tail_run", 90.0f);
 
             input->cur.button = 0;
-            hero->actor.shape.rot.y = hero->actor.world.rot.y = yt;
-            if (dt > GdfTune("ganon.tail_close", 60.0f)) {
-                SafeStick(play, input, hero, yt, 127.0f);
-            } else {
-                input->cur.stick_x = input->cur.stick_y = 0;
-                PadUtils_UpdateRelXY(input);
-                if (ready && (sH.meleeT >= sH.nextSwing)) {
-                    input->cur.button |= BTN_B;
-                    input->press.button |= BTN_B;
-                    input->prev.button &= (u16)~BTN_B;
-                    sH.nextSwing = (s16)(sH.meleeT + Tune("ganon.tail_swing_gap", 8.0f, 2, 60));
-                }
-            }
             sH.meleeT++;
             if (sH.meleeT > 3000) {
                 sH.meleeT = sH.nextSwing = 0;
+            }
+            if ((ganon != nullptr) && BossGanon2_Player_Attacking(ganon) &&
+                (dg < GdfTune("ganon.tail_dodge_range", 300.0f))) {
+                // Ganon swings or stomps: away from him, shield toward him
+                input->cur.button = BTN_Z | BTN_R;
+                hero->actor.shape.rot.y = hero->actor.world.rot.y = (s16)(yg + 0x8000);
+                SafeStick(play, input, hero, yg, 127.0f);
+                sH.tailSwings = 0;
+                sH.tailRest = MAX(sH.tailRest, (s16)GdfTune("ganon.tail_dodge_rest", 30.0f));
+                return;
+            }
+            if (sH.tailRest > 0) {
+                // keeping back: circling him at a distance, shield up
+                sH.tailRest--;
+                input->cur.button = BTN_Z;
+                hero->actor.shape.rot.y = hero->actor.world.rot.y = (s16)(yg + 0x8000);
+                if (dg < keep - 40.0f) {
+                    SafeStick(play, input, hero, yg, 100.0f);
+                } else if (dg > keep + 60.0f) {
+                    SafeStick(play, input, hero, (s16)(yg + 0x8000), 80.0f);
+                } else {
+                    SafeStick(play, input, hero, (s16)(yg + sH.tailSide * 0x4000), 60.0f);
+                }
+                return;
+            }
+            if (ABS(off) < (s16)(GdfTune("ganon.tail_front_arc", 110.0f) * 0x8000 / 180.0f)) {
+                // in front of him: round his side (the side he's on), out of his sword's reach
+                s16 dir;
+
+                if (off != 0) {
+                    sH.tailSide = (off > 0) ? 1 : -1;
+                }
+                dir = (s16)(yg + sH.tailSide * 0x4000);
+                if (dg < GdfTune("ganon.tail_circle_range", 230.0f)) {
+                    dir = (s16)(yg + sH.tailSide * 0x2800); // (and further out)
+                }
+                hero->actor.shape.rot.y = hero->actor.world.rot.y = dir;
+                SafeStick(play, input, hero, dir, run);
+                return;
+            }
+            // behind him: at his tail
+            {
+                f32 dt = Math_Vec3f_DistXZ(at, &tail);
+                s16 yt = Math_Vec3f_Yaw(at, &tail);
+
+                hero->actor.shape.rot.y = hero->actor.world.rot.y = yt;
+                if (dt > GdfTune("ganon.tail_close", 60.0f)) {
+                    SafeStick(play, input, hero, yt, run);
+                } else {
+                    input->cur.stick_x = input->cur.stick_y = 0;
+                    PadUtils_UpdateRelXY(input);
+                    if (ready && (sH.meleeT >= sH.nextSwing)) {
+                        input->cur.button |= BTN_B;
+                        input->press.button |= BTN_B;
+                        input->prev.button &= (u16)~BTN_B;
+                        sH.nextSwing = (s16)(sH.meleeT + Tune("ganon.tail_swing_gap", 14.0f, 2, 60));
+                        if (++sH.tailSwings >= Tune("ganon.tail_swings", 2.0f, 1, 10)) {
+                            // that's his chance used: back off till the next one
+                            sH.tailSwings = 0;
+                            sH.tailRest = (s16)(GdfTuneAt("ganon.tail_rest", 0, 70.0f) +
+                                                Rand_ZeroFloat(MAX(GdfTuneAt("ganon.tail_rest", 1, 150.0f) -
+                                                                       GdfTuneAt("ganon.tail_rest", 0, 70.0f),
+                                                                   0.0f)));
+                            sH.tailSide = (Rand_ZeroOne() < 0.5f) ? 1 : -1;
+                        }
+                    }
+                }
             }
             return;
         }

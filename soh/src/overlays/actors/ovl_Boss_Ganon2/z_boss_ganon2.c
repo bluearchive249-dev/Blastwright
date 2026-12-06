@@ -4487,6 +4487,15 @@ s32 BossGanon2_Player_IsHidden(Actor* thisx) {
     return !BossGanon2_IsPlayerGanon(thisx) || ((BossGanon2*)thisx)->playerHidden;
 }
 
+// Ganon's form mid-attack (a swing, a stomp, a charge, a thrown sword): the Hero keeps off
+s32 BossGanon2_Player_Attacking(Actor* thisx) {
+    BossGanon2* this = (BossGanon2*)thisx;
+
+    return BossGanon2_IsPlayerGanon(thisx) && !this->playerHidden &&
+           ((this->actionFunc == BossGanon2_Player_Swing) || (this->actionFunc == BossGanon2_Player_Stomp) ||
+            (this->actionFunc == BossGanon2_Player_Charge) || (this->actionFunc == BossGanon2_Player_SwordThrow));
+}
+
 s32 BossGanon2_Player_IsGuarding(Actor* thisx) {
     BossGanon2* this = (BossGanon2*)thisx;
 

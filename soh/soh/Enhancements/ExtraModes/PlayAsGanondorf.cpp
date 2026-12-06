@@ -1132,6 +1132,10 @@ extern "C" s32 PlayAsGanondorf_GanonSuperArmor(PlayState* play) {
            !BossGanon2_Player_IsReverting(ganon);
 }
 
+extern "C" Actor* PlayAsGanondorf_GanonActor(PlayState* play) {
+    return (play != NULL) ? (Actor*)FindPlayerGanon(play) : NULL;
+}
+
 extern "C" s32 PlayAsGanondorf_IsGanonFormOut(PlayState* play) {
     Actor* ganon = (play != NULL) ? (Actor*)FindPlayerGanon(play) : NULL;
 

@@ -127,6 +127,7 @@ typedef struct BossGanon2 {
 s32 BossGanon2_Player_IsBusy(Actor* thisx);
 s32 BossGanon2_Player_IsHidden(Actor* thisx);
 s32 BossGanon2_Player_IsGuarding(Actor* thisx);
+s32 BossGanon2_Player_Attacking(Actor* thisx);
 s32 BossGanon2_Player_CanAct(Actor* thisx);
 s32 BossGanon2_Player_IsGanonForm(Actor* thisx);
 s32 BossGanon2_Player_IsReverting(Actor* thisx);
