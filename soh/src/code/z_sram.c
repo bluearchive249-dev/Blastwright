@@ -133,8 +133,12 @@ void Sram_OpenSave() {
 
         default:
             // Use the saved entrance value with remember save location, except when in grottos/fairy fountains
+            // SoH: "Play as Ganondorf", never back into the blank area (the Light arena, the Map Editor's areas, Malon's
+            // tests), saved there by an autosave: the file continues as if saved elsewhere (Link's house, the Temple of
+            // Time, or the Gerudo Fortress)
             if (CVarGetInteger(CVAR_ENHANCEMENT("RememberSaveLocation"), 1) &&
-                gSaveContext.savedSceneNum != SCENE_FAIRYS_FOUNTAIN && gSaveContext.savedSceneNum != SCENE_GROTTOS) {
+                gSaveContext.savedSceneNum != SCENE_FAIRYS_FOUNTAIN && gSaveContext.savedSceneNum != SCENE_GROTTOS &&
+                gSaveContext.savedSceneNum != SCENE_SASATEST) {
                 break;
             }
 

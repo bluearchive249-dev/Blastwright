@@ -5058,9 +5058,9 @@ static bool VicUpdate(PlayState* play, Player* hero) {
         f32 u = MIN((f32)sVic.t / GdfTune("hero.victory_zoom_frames", 90.0f), 1.0f);
         f32 dist = GdfTune("hero.victory_low_from", 330.0f) + (GdfTune("hero.victory_low_to", 170.0f) -
                                                                 GdfTune("hero.victory_low_from", 330.0f)) * u;
-        Vec3f eye = { gp->x + Math_SinS(face) * dist, sVic.floorY + GdfTune("hero.victory_low_height", 22.0f),
+        Vec3f eye = { gp->x + Math_SinS(face) * dist, sVic.floorY + GdfTune("hero.victory_low_height", 8.0f),
                       gp->z + Math_CosS(face) * dist };
-        Vec3f at = { gp->x, sVic.floorY + GdfTune("hero.victory_low_at", 175.0f), gp->z };
+        Vec3f at = { gp->x, sVic.floorY + GdfTune("hero.victory_low_at", 160.0f), gp->z };
 
         VicCamera(play, eye, at, 52.0f - 14.0f * u, (sVic.t < 2) ? 1.0f : 0.5f);
     }
