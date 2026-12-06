@@ -1121,7 +1121,7 @@ void RunBind(PlayState* play, Player* p, s16 t) {
                     continue; // (bosses shrug it off, unless set)
                 }
                 a->freezeTimer = MAX(a->freezeTimer, frames);
-                Actor_SetColorFilter(a, 0x8000, (s16)0x80FF, 0, frames);
+                Actor_SetColorFilter(a, -0x8000, -0x7F01, 0, frames); // (0x8000: grey; 0x80FF: full, and no sound)
             }
         }
         sL.bindT = frames;
