@@ -2611,11 +2611,18 @@ void BossTw_DeathCSMsgSfx(BossTw* this, PlayState* play) {
         Math_ApproachF(&this->workf[UNK_F18], 255.0f, 0.1f, 5.0f);
     }
 
+    if (BossTw_GdfSpar(play)) {
+        // (only sparring: no halos over them, no light from the heavens)
+        sKoumePtr->workf[UNK_F17] = sKotakePtr->workf[UNK_F17] = 0.0f;
+        this->workf[UNK_F18] = 0.0f;
+    }
     if (this->work[CS_TIMER_2] >= 150) {
-        Math_ApproachF(&sKoumePtr->workf[UNK_F17], (Math_SinS(this->work[CS_TIMER_1] * 2000) * 0.05f) + 0.4f, 0.1f,
-                       0.01f);
-        Math_ApproachF(&sKotakePtr->workf[UNK_F17], (Math_CosS(this->work[CS_TIMER_1] * 1700) * 0.05f) + 0.4f, 0.1f,
-                       0.01f);
+        if (!BossTw_GdfSpar(play)) {
+            Math_ApproachF(&sKoumePtr->workf[UNK_F17], (Math_SinS(this->work[CS_TIMER_1] * 2000) * 0.05f) + 0.4f,
+                           0.1f, 0.01f);
+            Math_ApproachF(&sKotakePtr->workf[UNK_F17], (Math_CosS(this->work[CS_TIMER_1] * 1700) * 0.05f) + 0.4f,
+                           0.1f, 0.01f);
+        }
 
         if (BossTw_GdfSpar(play)) {
             this->workf[UNK_F18] = 0.0f; // (no halos: they aren't dying)
@@ -2809,6 +2816,11 @@ void BossTw_TwinrovaDeathCS(BossTw* this, PlayState* play) {
         case 3:
             BossTw_DeathCSMsgSfx(this, play);
             if (this->work[CS_TIMER_2] < 150) {
+                play->envCtx.unk_BE = 1;
+                play->envCtx.unk_BD = 0;
+                Math_ApproachZeroF(&play->envCtx.unk_D8, 1.0f, 0.1f);
+            } else if (BossTw_GdfSpar(play)) {
+                // (no sky opening for them: the room's own light)
                 play->envCtx.unk_BE = 1;
                 play->envCtx.unk_BD = 0;
                 Math_ApproachZeroF(&play->envCtx.unk_D8, 1.0f, 0.1f);
