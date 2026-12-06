@@ -49,6 +49,9 @@ void BossTw_TwinrovaDeathCS(BossTw* this, PlayState* play);
 void BossTw_TwinrovaIntroCS(BossTw* this, PlayState* play);
 void BossTw_CSWait(BossTw* this, PlayState* play);
 void BossTw_DeathCS(BossTw* this, PlayState* play);
+void BossTw_GdfRest(BossTw* this, PlayState* play);
+s32 PlayAsGanondorf_ShouldHideLink(PlayState* play, Player* player);
+static s32 BossTw_GdfSpar(PlayState* play);
 void BossTw_TwinrovaMergeCS(BossTw* this, PlayState* play);
 void BossTw_TwinrovaSetupMergeCS(BossTw* this, PlayState* play);
 void BossTw_MergeCS(BossTw* this, PlayState* play);
@@ -541,7 +544,33 @@ void BossTw_Init(Actor* thisx, PlayState* play2) {
         this->actor.params = TW_TWINROVA;
         sTwinrovaPtr = this;
 
-        if (Flags_GetClear(play, play->roomCtx.curRoom.num)) {
+        if (Flags_GetClear(play, play->roomCtx.curRoom.num) && BossTw_GdfSpar(play)) {
+            // SoH: "Play as Ganondorf": it was only sparring. His mothers are still here, on the altar (Twinrova
+            // herself stays out of sight, at rest: the sisters' drawing and effects lean on her)
+            this->actionFunc = BossTw_TwinrovaDeathCS;
+            this->csState1 = 1;
+            this->csState2 = 4;
+            this->visible = false;
+            this->actor.world.pos.y = -2000.0f;
+            this->actor.flags &= ~ACTOR_FLAG_ATTENTION_ENABLED;
+            if (GameInteractor_Should(VB_SPAWN_BLUE_WARP, true, this)) {
+                Actor_SpawnAsChild(&play->actorCtx, &this->actor, play, ACTOR_DOOR_WARP1, 600.0f, 230.0f, 0.0f, 0, 0, 0,
+                                   WARP_DUNGEON_ADULT);
+            }
+            sKotakePtr =
+                (BossTw*)Actor_SpawnAsChild(&play->actorCtx, &this->actor, play, ACTOR_BOSS_TW, 37.0f, 283.0f, 0.0f, 0,
+                                            0, 0, TW_KOTAKE);
+            sKoumePtr =
+                (BossTw*)Actor_SpawnAsChild(&play->actorCtx, &this->actor, play, ACTOR_BOSS_TW, -37.0f, 283.0f, 0.0f, 0,
+                                            0, 0, TW_KOUME);
+            if ((sKotakePtr != NULL) && (sKoumePtr != NULL)) {
+                sKotakePtr->actor.parent = &sKoumePtr->actor;
+                sKoumePtr->actor.parent = &sKotakePtr->actor;
+                sKotakePtr->work[CS_TIMER_2] = 1; // (into their rest as they start: see BossTw_Update)
+                sKoumePtr->work[CS_TIMER_2] = 1;
+                sKotakePtr->actor.home.rot.z = sKoumePtr->actor.home.rot.z = 1;
+            }
+        } else if (Flags_GetClear(play, play->roomCtx.curRoom.num)) {
             // twinrova has been defeated.
             Actor_Kill(&this->actor);
             if (GameInteractor_Should(VB_SPAWN_BLUE_WARP, true, this)) {
@@ -1728,6 +1757,32 @@ void BossTw_DeathCS(BossTw* this, PlayState* play) {
     }
 }
 
+// SoH: "Play as Ganondorf": Twinrova's fight was only his mothers sparring with him
+static s32 BossTw_GdfSpar(PlayState* play) {
+    return PlayAsGanondorf_ShouldHideLink(play, GET_PLAYER(play));
+}
+
+// Done sparring: hovering on their brooms over the altar, turned to their boy, glad to talk
+void BossTw_GdfRest(BossTw* this, PlayState* play) {
+    f32 bob = (this->actor.params == TW_KOUME) ? Math_SinS(this->work[CS_TIMER_2] * 1500) * 4.0f
+                                               : Math_CosS(this->work[CS_TIMER_2] * 1700) * 4.0f;
+
+    SkelAnime_Update(&this->skelAnime);
+    Math_ApproachF(&this->actor.world.pos.y, this->targetPos.y + bob, 0.1f, 2.0f);
+    Math_ApproachF(&this->actor.world.pos.x, this->targetPos.x, 0.1f, 2.0f);
+    Math_ApproachF(&this->actor.world.pos.z, this->targetPos.z, 0.1f, 2.0f);
+    Math_ApproachS(&this->actor.shape.rot.y, this->actor.yawTowardsPlayer, 5, 0x600);
+    this->actor.shape.rot.x = 0;
+    this->actor.world.rot.y = this->actor.shape.rot.y;
+    this->workf[UNK_F18] = 0.0f;
+    if (Actor_ProcessTalkRequest(&this->actor, play)) {
+        Audio_PlayActorSound2(&this->actor, (this->actor.params == TW_KOUME) ? NA_SE_EN_TWINROBA_LAUGH
+                                                                              : NA_SE_EN_TWINROBA_LAUGH2);
+    } else {
+        Actor_OfferTalk(&this->actor, play, 220.0f);
+    }
+}
+
 void BossTw_SetupCSWait(BossTw* this, PlayState* play) {
     this->actionFunc = BossTw_CSWait;
     this->visible = false;
@@ -2562,7 +2617,10 @@ void BossTw_DeathCSMsgSfx(BossTw* this, PlayState* play) {
         Math_ApproachF(&sKotakePtr->workf[UNK_F17], (Math_CosS(this->work[CS_TIMER_1] * 1700) * 0.05f) + 0.4f, 0.1f,
                        0.01f);
 
-        if (this->work[CS_TIMER_2] >= 880) {
+        if (BossTw_GdfSpar(play)) {
+            this->workf[UNK_F18] = 0.0f; // (no halos: they aren't dying)
+        }
+        if ((this->work[CS_TIMER_2] >= 880) && !BossTw_GdfSpar(play)) {
             Math_ApproachF(&sKotakePtr->actor.world.pos.y, 2000.0f, 1.0f, this->actor.speedXZ);
             Math_ApproachF(&sKoumePtr->actor.world.pos.y, 2000.0f, 1.0f, this->actor.speedXZ);
             Math_ApproachF(&this->actor.speedXZ, 10.0f, 1.0f, 0.25f);
@@ -2802,7 +2860,12 @@ void BossTw_TwinrovaDeathCS(BossTw* this, PlayState* play) {
 
                 this->actor.world.pos.y = -2000.0f;
                 this->workf[UNK_F18] = 0.0f;
-                sKoumePtr->visible = sKotakePtr->visible = false;
+                if (BossTw_GdfSpar(play)) {
+                    // (only sparring: they stay on the altar, his mothers, to be talked to)
+                    sKoumePtr->actor.home.rot.z = sKotakePtr->actor.home.rot.z = 1;
+                } else {
+                    sKoumePtr->visible = sKotakePtr->visible = false;
+                }
                 if (&this->subCamEye) {} // fixes regalloc, may be fake
                 Flags_SetClear(play, play->roomCtx.curRoom.num);
             }
@@ -2885,9 +2948,28 @@ void BossTw_Update(Actor* thisx, PlayState* play) {
         }
     }
 
+    // SoH: "Play as Ganondorf": the sisters, done sparring, at rest on the altar
+    if (((this->actor.params == TW_KOTAKE) || (this->actor.params == TW_KOUME)) && (this->actor.home.rot.z == 1) &&
+        (this->actionFunc != BossTw_GdfRest)) {
+        this->actionFunc = BossTw_GdfRest;
+        this->visible = true;
+        this->unk_5F8 = 1;
+        Actor_SetScale(&this->actor, 0.01f);
+        this->targetPos.x = (this->actor.params == TW_KOUME) ? -37.0f : 37.0f; // (on the altar, side by side)
+        this->targetPos.y = 283.0f;
+        this->targetPos.z = 0.0f;
+        if (this->actor.world.pos.y > 350.0f) {
+            this->actor.world.pos = this->targetPos; // (come back to the room: put straight there)
+        }
+        this->actor.flags |= ACTOR_FLAG_ATTENTION_ENABLED | ACTOR_FLAG_FRIENDLY;
+        this->actor.targetMode = 1;
+        this->actor.textId = (this->actor.params == TW_KOUME) ? 0x7A62 : 0x7A63;
+        Animation_MorphToLoop(&this->skelAnime, &gTwinrovaKotakeKoumeFloatLookForwardAnim, -5.0f);
+    }
+
     this->actionFunc(this, play);
 
-    if (this->actionFunc != BossTw_Wait) {
+    if ((this->actionFunc != BossTw_Wait) && (this->actionFunc != BossTw_GdfRest)) {
         this->collider.dim.radius = 45;
 
         if (this->actionFunc == BossTw_Spin) {

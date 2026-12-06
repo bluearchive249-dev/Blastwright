@@ -91,7 +91,45 @@ bool EndsPlainly(const std::string& text) {
     return text.find_first_of("\x07\x0A\x0B\x0E\x10\x1B\x1C") == std::string::npos;
 }
 
+// Koume and Kotake, after their sparring: his mothers on the altar of the Spirit Temple's boss room (z_boss_tw.c),
+// a new line each time he talks to them
+static const char* sKoumeLines[] = {
+    "Ho ho ho! Look at you, dear, all\x01""grown up and beating your poor\x01""old mothers!\x04""I'll knit you a scarf of\x01""hellfire. Keeps the cold out.",
+    "Come closer, sweetie. Let me fix\x01""that cape...\x04""There! Now it smells of\x01""brimstone, like a proper king.",
+    "Did you eat? You never eat.\x04""Mama will stew you a cauldron\x01""of Lizalfos tails. Your favorite!",
+    "Don't let that Nabooru girl give\x01""you lip, dear.\x04""One curse from Mama and she'll\x01""be a toad. A grateful toad.",
+    "Four hundred years I waited for\x01""a son like you... Ho ho ho!\x04""Now run along and burn\x01""something for Mama.",
+    "My flame still burns for you,\x01""dear. Hotter than ever.\x04""Next time we spar, I won't\x01""hold back. Promise!",
+};
+static const char* sKotakeLines[] = {
+    "Hee hee hee! You spar just like\x01""your mothers, dear.\x04""A cold heart and a hot temper.\x01""Perfect!",
+    "Your hands are freezing, sweetie.\x04""Good. A king's hands should\x01""never be warm.",
+    "Koume says she's the older one.\x01""Don't you believe her, dear.\x04""Mama Kotake is the wiser witch.\x01""By twenty years!",
+    "Have you been brushing your\x01""hair? Your crown of evil sits\x01""crooked.\x04""Come here... Hee hee! Much\x01""better.",
+    "When you rule the world, dear,\x01""don't forget your mothers.\x04""A nice cold tower will do. With\x01""a view of the burning kingdom.",
+    "I'll freeze the tears of every\x01""Hylian into little ornaments for\x01""your throne room.\x04""Mother's love, sweetie. Hee hee!",
+};
+static u8 sKoumeLine = 0;
+static u8 sKotakeLine = 0;
+
+static bool MothersText(uint16_t* textId, bool* loadFromMessageTable) {
+    if ((*textId != 0x7A62) && (*textId != 0x7A63)) {
+        return false;
+    }
+    bool koume = (*textId == 0x7A62);
+    const char* line = koume ? sKoumeLines[sKoumeLine++ % (sizeof(sKoumeLines) / sizeof(sKoumeLines[0]))]
+                             : sKotakeLines[sKotakeLine++ % (sizeof(sKotakeLines) / sizeof(sKotakeLines[0]))];
+    std::string text = std::string(koume ? "\x05\x41Koume:\x05\x40\x01" : "\x05\x43Kotake:\x05\x40\x01") + line + "\x02";
+    CustomMessage msg = CustomMessage(text, TEXTBOX_TYPE_BLACK, TEXTBOX_POS_BOTTOM);
+    msg.LoadIntoFont();
+    *loadFromMessageTable = false;
+    return true;
+}
+
 void OnOpenText(uint16_t* textId, bool* loadFromMessageTable) {
+    if (MothersText(textId, loadFromMessageTable)) {
+        return;
+    }
     if (!CVarGetInteger(CVAR_ENHANCEMENT("PlayAsGanondorf.Enabled"), 1) ||
         !CVarGetInteger(CVAR_ENHANCEMENT("PlayAsGanondorf.NpcDialogue"), 1) ||
         (gSaveContext.language != LANGUAGE_ENG) || !*loadFromMessageTable) {
