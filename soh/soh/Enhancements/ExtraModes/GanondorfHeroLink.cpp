@@ -3421,8 +3421,12 @@ static void OverlayBegin(Gfx** gfx, GraphicsContext* gfxCtx, f32 L, f32 R) {
     Mtx* proj = (Mtx*)Graph_Alloc(gfxCtx, sizeof(Mtx));
     Mtx* view = (Mtx*)Graph_Alloc(gfxCtx, sizeof(Mtx));
 
-    // (the vertices are in quarter pixels)
-    guOrtho(proj, L * 4.0f, R * 4.0f, (f32)SCREEN_HEIGHT * 4.0f, 0.0f, -10.0f, 10.0f, 1.0f);
+    // (the vertices are in quarter pixels.) The game's 320 wide view: the renderer narrows every triangle to 4:3 for
+    // widescreen (as it does the game's own views), so what's drawn out to L and R (past 0 and 320, as far as the
+    // window's own aspect ratio reaches) lands at the window's edges. (An ortho over L to R was narrowed twice: 4:3.)
+    (void)L;
+    (void)R;
+    guOrtho(proj, 0.0f, (f32)SCREEN_WIDTH * 4.0f, (f32)SCREEN_HEIGHT * 4.0f, 0.0f, -10.0f, 10.0f, 1.0f);
     guMtxIdent(view);
     gDPPipeSync((*gfx)++);
     gDPSetCycleType((*gfx)++, G_CYC_1CYCLE);
