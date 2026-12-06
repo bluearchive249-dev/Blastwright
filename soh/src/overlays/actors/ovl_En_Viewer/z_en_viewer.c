@@ -5,6 +5,7 @@
  */
 
 #include "z_en_viewer.h"
+#include <string.h>
 #include "soh/Enhancements/ExtraModes/GanondorfTuning.h"
 #include "overlays/actors/ovl_En_Ganon_Mant/z_en_ganon_mant.h"
 #include "overlays/actors/ovl_En_Arrow/z_en_arrow.h"
@@ -526,6 +527,9 @@ static void EnViewer_UpdateVillainStanding(EnViewer* this, PlayState* play, u8 t
                                   (LinkAnimationHeader*)((sVsState == 0) ? gPlayerAnim_link_normal_wait
                                                                          : gPlayerAnim_link_demo_get_itemA),
                                   1.0f, sVsState == 0);
+    } else if (type == ENVIEWER_TYPE_9_GANONDORF) {
+        // Sealed away in the void: tumbling, flailing, as Ganondorf does there
+        EnViewer_VillainStandAnim(play, (LinkAnimationHeader*)gPlayerAnim_link_normal_fall_up, 1.0f, true);
     } else {
         EnViewer_VillainStandAnim(play, (LinkAnimationHeader*)gPlayerAnim_link_normal_wait, 1.0f, true);
     }
@@ -1071,17 +1075,61 @@ static void EnViewer_DrawVillainStanding(EnViewer* this, PlayState* play) {
     if ((play->sceneNum == SCENE_CASTLE_COURTYARD_ZELDA) || (play->sceneNum == SCENE_CASTLE_COURTYARD_GUARDS_DAY)) {
         scale *= GdfTune("villain.courtyard_scale", 7.2f);
     }
+    u8 type = this->actor.params >> 8;
+    Vec3s joints[PLAYER_LIMB_BUF_COUNT];
+
     if (!sVsReady || (play->csCtx.state == CS_STATE_IDLE)) {
         return;
     }
     OPEN_DISPS(play->state.gfxCtx);
-    Matrix_Translate(this->actor.world.pos.x, this->actor.world.pos.y, this->actor.world.pos.z, MTXMODE_NEW);
-    Matrix_RotateY(BINANG_TO_RAD(this->actor.shape.rot.y), MTXMODE_APPLY);
-    Matrix_Scale(scale, scale, scale, MTXMODE_APPLY);
+    if ((type == ENVIEWER_TYPE_7_GANONDORF) || (type == ENVIEWER_TYPE_9_GANONDORF)) {
+        // The laughing giant and the sealed one in the void: Link at Ganondorf's own size, his hips where Ganondorf's
+        // are (the cutscene's animation carries Ganondorf well off his actor's spot); the giant turned to face the
+        // camera, the sealed one tumbling as Ganondorf does
+        Vec3s* root = &this->skin.skelAnime.jointTable[0];
+        f32 s0 = this->actor.scale.x;
+        f32 k = (type == ENVIEWER_TYPE_7_GANONDORF) ? GdfTune("villain.giant_scale", 7.2f)
+                                                    : GdfTune("villain.void_scale", 18.0f);
+
+        scale = 0.01f * (s0 / 0.1f) * k;
+        if (type == ENVIEWER_TYPE_9_GANONDORF) {
+            scale = s0 * k * 0.1f;
+        }
+        if (type == ENVIEWER_TYPE_7_GANONDORF) {
+            Camera* cam = GET_ACTIVE_CAM(play);
+            s16 yaw = (cam != NULL) ? Math_Vec3f_Yaw(&this->actor.world.pos, &cam->eye) : this->actor.shape.rot.y;
+
+            Matrix_Translate(this->actor.world.pos.x, this->actor.world.pos.y, this->actor.world.pos.z, MTXMODE_NEW);
+            Matrix_RotateY(BINANG_TO_RAD(this->actor.shape.rot.y), MTXMODE_APPLY);
+            Matrix_Scale(s0, s0, s0, MTXMODE_APPLY);
+            Matrix_Translate(root->x, 0.0f, root->z, MTXMODE_APPLY); // (his hips, across the floor; feet kept on it)
+            Matrix_Scale(1.0f / s0, 1.0f / s0, 1.0f / s0, MTXMODE_APPLY);
+            Matrix_RotateY(BINANG_TO_RAD((s16)(yaw - this->actor.shape.rot.y)), MTXMODE_APPLY);
+            Matrix_Scale(scale, scale, scale, MTXMODE_APPLY);
+        } else {
+            Matrix_SetTranslateRotateYXZ(this->actor.world.pos.x, this->actor.world.pos.y, this->actor.world.pos.z,
+                                         &this->actor.shape.rot);
+            Matrix_Scale(s0, s0, s0, MTXMODE_APPLY);
+            Matrix_Translate(root->x, root->y, root->z, MTXMODE_APPLY); // (his hips)
+            Matrix_Scale(scale / s0, scale / s0, scale / s0, MTXMODE_APPLY);
+        }
+        // (Link's own root: his hips at the origin there, not his feet)
+        memcpy(joints, sVsJoints, sizeof(joints));
+        if (type == ENVIEWER_TYPE_9_GANONDORF) {
+            joints[0].x = joints[0].y = joints[0].z = 0;
+        } else {
+            joints[0].x = joints[0].z = 0;
+        }
+    } else {
+        memcpy(joints, sVsJoints, sizeof(joints));
+        Matrix_Translate(this->actor.world.pos.x, this->actor.world.pos.y, this->actor.world.pos.z, MTXMODE_NEW);
+        Matrix_RotateY(BINANG_TO_RAD(this->actor.shape.rot.y), MTXMODE_APPLY);
+        Matrix_Scale(scale, scale, scale, MTXMODE_APPLY);
+    }
     gSPSegment(POLY_OPA_DISP++, 0x0C, gCullBackDList);
     gSPSegment(POLY_XLU_DISP++, 0x0C, gCullBackDList);
     gSaveContext.linkAge = LINK_AGE_ADULT; // (his textures and parts, whatever age the player is)
-    Player_DrawImpl(play, sVsSkel.skeleton, sVsJoints, sVsSkel.dListCount, 0, PLAYER_TUNIC_KOKIRI, 0, 0,
+    Player_DrawImpl(play, sVsSkel.skeleton, joints, sVsSkel.dListCount, 0, PLAYER_TUNIC_KOKIRI, 0, 0,
                     EnViewer_VillainStandOverrideLimbDraw, NULL, &this->actor);
     gSaveContext.linkAge = age;
     CLOSE_DISPS(play->state.gfxCtx);
