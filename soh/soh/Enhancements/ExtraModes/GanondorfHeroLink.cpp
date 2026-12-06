@@ -4479,7 +4479,7 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
 
             if (sLightHero && (Rand_ZeroOne() < p2)) {
                 // The Legendary Hero: any of his arts, the ones that bring Ganondorf down the likeliest while he's up
-                u8 pick[20];
+                u8 pick[32];
                 s32 n = 0;
                 bool aloft = GanondorfAloft();
                 bool floorThere = FloorAt(play, GET_PLAYER(play)->actor.world.pos, hero->actor.world.pos.y);
@@ -4525,8 +4525,11 @@ extern "C" void GdfHero_Brain(Player* hero, PlayState* play, Input* input, u8 at
                         pick[n++] = HA_BACKSLICE;
                     }
                 }
-                if (Tune("hero.mortal", 1.0f, 0, 1) && !aloft && (d > 120.0f) && (d < 450.0f)) {
-                    pick[n++] = HA_MORTAL;
+                if (Tune("hero.mortal", 1.0f, 0, 1) && !aloft && (d > 100.0f) && (d < 600.0f)) {
+                    // (more than one ticket in the draw: it's his rarest art otherwise)
+                    for (s32 w = Tune("hero.mortal_weight", 4.0f, 1, 8); (w > 0) && (n < ARRAY_COUNT(pick)); w--) {
+                        pick[n++] = HA_MORTAL;
+                    }
                 }
                 if (n > 0) {
                     art = pick[(s32)Rand_ZeroFloat((f32)n - 0.01f)];
