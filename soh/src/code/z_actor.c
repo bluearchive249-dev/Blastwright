@@ -1970,6 +1970,10 @@ u32 Actor_ProcessTalkRequest(Actor* actor, PlayState* play) {
 s32 Actor_OfferTalkExchange(Actor* actor, PlayState* play, f32 arg2, f32 arg3, u32 exchangeItemId) {
     Player* player = GET_PLAYER(play);
 
+    // SoH: "Play as Ganondorf", he can speak to people from further away (his size: they'd be under his feet)
+    arg2 *= PlayAsGanondorf_TalkRangeScale();
+    arg3 *= PlayAsGanondorf_TalkRangeScale();
+
     // This is convoluted but it seems like it must be a single if statement to match
     if ((player->actor.flags & ACTOR_FLAG_TALK) || ((exchangeItemId != EXCH_ITEM_NONE) && Player_InCsMode(play)) ||
         (!actor->isTargeted &&

@@ -929,6 +929,20 @@ extern "C" s32 PlayAsGanondorf_OwnsFootsteps(Player* player) {
 
 // He kicks doors open (z_en_door.c): while he's shown, not Link
 // Z-targeting reaches further as him (target.range: how much further; his lock holds as much longer too)
+extern "C" f32 PlayAsGanondorf_TalkRangeScale(void) {
+    if ((gPlayState == NULL) || !IsEnabled() || !ShouldHideLink(gPlayState, GET_PLAYER(gPlayState))) {
+        return 1.0f;
+    }
+    return CLAMP(GdfTune("target.talk_range", 1.5f), 0.25f, 10.0f);
+}
+
+extern "C" f32 PlayAsGanondorf_TalkCameraScale(Player* player) {
+    if ((gPlayState == NULL) || !ShouldHideLink(gPlayState, player)) {
+        return 1.0f;
+    }
+    return CLAMP(GdfTune("camera.talk_distance", 1.5f), 0.25f, 10.0f);
+}
+
 extern "C" f32 PlayAsGanondorf_TargetRangeScale(void) {
     if ((gPlayState == NULL) || !IsEnabled() || !ShouldHideLink(gPlayState, GET_PLAYER(gPlayState))) {
         return 1.0f;

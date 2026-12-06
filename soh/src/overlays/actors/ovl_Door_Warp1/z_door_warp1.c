@@ -954,6 +954,9 @@ void DoorWarp1_DrawBlueCrystal(DoorWarp1* this, PlayState* play) {
     SkelAnime_Update(&this->skelAnime);
 }
 
+s32 GdfVillain_On(PlayState* play);
+s32 PlayAsGanondorf_ShouldHideLink(PlayState* play, Player* player);
+
 void DoorWarp1_DrawPurpleCrystal(DoorWarp1* this, PlayState* play) {
     s32 pad[2];
     Vec3f eye;
@@ -967,8 +970,15 @@ void DoorWarp1_DrawPurpleCrystal(DoorWarp1* this, PlayState* play) {
     Gfx_SetupDL_25Xlu(play->state.gfxCtx);
     func_8002EB44(&this->actor.world.pos, &eye, &eye, play->state.gfxCtx);
 
-    gDPSetPrimColor(POLY_XLU_DISP++, 0, 0, 255, 255, 255, (u8)this->crystalAlpha);
-    gDPSetEnvColor(POLY_XLU_DISP++, 150, 0, 100, (u8)this->crystalAlpha);
+    // SoH: "Play as Ganondorf", Link as the villain: the crystal he seals Zelda in is of golden light
+    if ((play->sceneNum == SCENE_TEMPLE_OF_TIME) && GdfVillain_On(play) &&
+        PlayAsGanondorf_ShouldHideLink(play, GET_PLAYER(play))) {
+        gDPSetPrimColor(POLY_XLU_DISP++, 0, 0, 255, 255, 230, (u8)this->crystalAlpha);
+        gDPSetEnvColor(POLY_XLU_DISP++, 230, 170, 40, (u8)this->crystalAlpha);
+    } else {
+        gDPSetPrimColor(POLY_XLU_DISP++, 0, 0, 255, 255, 255, (u8)this->crystalAlpha);
+        gDPSetEnvColor(POLY_XLU_DISP++, 150, 0, 100, (u8)this->crystalAlpha);
+    }
 
     POLY_XLU_DISP = SkelAnime_DrawSkeleton2(play, &this->skelAnime, NULL, NULL, &this->actor, POLY_XLU_DISP);
 

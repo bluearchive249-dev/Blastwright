@@ -79,6 +79,8 @@ s32 PlayAsGanondorf_UsePoeNavi(void);
 
 // He kicks doors off their hinges instead of opening them
 s32 PlayAsGanondorf_ShouldKickDoors(void);
+f32 PlayAsGanondorf_TalkRangeScale(void); // A to talk: from this much further away as him ("target.talk_range")
+f32 PlayAsGanondorf_TalkCameraScale(Player* player); // the talking camera: this much further back ("camera.talk_distance")
 f32 PlayAsGanondorf_TargetRangeScale(void); // Z-targeting's reach as him (1: the game's own)
 
 // His own footsteps replace Link's while he walks on the ground

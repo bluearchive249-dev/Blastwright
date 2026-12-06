@@ -14,6 +14,7 @@ extern "C" {
 #include "variables.h"
 extern PlayState* gPlayState;
 s32 GdfVillain_SpeaksAlone(PlayState* play);
+s32 GdfVillain_On(PlayState* play);
 }
 
 static const struct {
@@ -30,7 +31,13 @@ static s32 sVillainLine = 0;
 static void OnOpenText(uint16_t* textId, bool* loadFromMessageTable) {
     PlayState* play = gPlayState;
 
-    if ((play == NULL) || !GdfVillain_SpeaksAlone(play) || (play->csCtx.state == CS_STATE_IDLE)) {
+    if ((play == NULL) || (play->csCtx.state == CS_STATE_IDLE)) {
+        return;
+    }
+    // The Temple of Time, Zelda sealed in the crystal: the villain's lines there (Ganondorf's taunts, now Link's)
+    bool crystal = (play->sceneNum == SCENE_TEMPLE_OF_TIME) && GdfVillain_On(play) &&
+                   ((*textId == 0x7085) || (*textId == 0x7086) || (*textId == 0x7087) || (*textId == 0x7066));
+    if (!crystal && !GdfVillain_SpeaksAlone(play)) {
         return;
     }
     // Every line in this cutscene is the villain's (Ganondorf's, now Link's)

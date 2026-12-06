@@ -3550,7 +3550,9 @@ s32 Camera_KeepOn3(Camera* camera) {
         colChkActors[1] = &camera->player->actor;
         camera->animState++;
         anim->target = camera->target;
-        temp_f0 = (keep3->maxDist < targetToPlayerDir.r ? 1.0f : targetToPlayerDir.r / keep3->maxDist);
+        // SoH: "Play as Ganondorf", the camera further back while he talks to someone (he's much bigger than Link)
+        f32 gdfMax = keep3->maxDist * PlayAsGanondorf_TalkCameraScale(camera->player);
+        temp_f0 = (gdfMax < targetToPlayerDir.r ? 1.0f : targetToPlayerDir.r / gdfMax);
         anim->animTimer = keep3->initTimer;
         spBC = ((1.0f - temp_f0) * targetToPlayerDir.r) / anim->animTimer;
         swingAngle = F32_LERPIMP(keep3->swingPitchInitial, keep3->swingPitchFinal, temp_f0);
@@ -3592,7 +3594,7 @@ s32 Camera_KeepOn3(Camera* camera) {
         angleCnt = ARRAY_COUNT(D_8011D3B0);
         i = 0;
         targetToPlayerDir.r = prevTargetPlayerDist;
-        atToEyeAdj.r = ((keep3->minDist + (targetToPlayerDir.r * (1 - 0.5f))) - atToEyeNextDir.r) + atToEyeNextDir.r;
+        atToEyeAdj.r = ((keep3->minDist * PlayAsGanondorf_TalkCameraScale(camera->player) + (targetToPlayerDir.r * (1 - 0.5f))) - atToEyeNextDir.r) + atToEyeNextDir.r;
         Camera_Vec3fVecSphGeoAdd(&lineChkPointB, &anim->atTarget, &atToEyeAdj);
         if (!(keep3->flags & 0x80)) {
             while (i < angleCnt) {

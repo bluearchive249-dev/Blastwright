@@ -120,6 +120,9 @@ struct HeroState {
     Actor* din = nullptr;
     // Tennis
     Actor* swingBall = nullptr; // the light ball he's swinging at
+    Actor* mirrorBall = nullptr; // (the Legendary Hero: the one he's taking on his Mirror Shield instead)
+    Actor* mirrorAsked = nullptr; // (the last one he chose for)
+    bool mirrorUp = false;
     bool swingGood = false;     // and whether he hits it
     bool spinForBall = false;   // charging a spin attack for Ganondorf's Big Magic
     bool spinGood = false;
@@ -2496,6 +2499,52 @@ void SwordArts(PlayState* play, Player* hero, Input* input, bool ready) {
 
 // Ganondorf's magic: his light balls sent back with a slash (and back again, if Ganondorf's cape is up, R, as they
 // reach him), his Big Magic with a spin attack. True when it took his controller this frame.
+// The Legendary Hero's Mirror Shield: now and then, instead of a slash (or a spin for the Big Magic), he plants his feet,
+// raises the Mirror Shield to Ganondorf's light and it flies back off its face, faster, in a flash of gold
+bool MirrorShield(PlayState* play, Player* hero, Input* input, Actor* ball, s32 big, f32 d) {
+    if (!sLightHero || !Tune("hero.mirror", 1.0f, 0, 1)) {
+        return false;
+    }
+    if (sH.mirrorAsked != ball) {
+        sH.mirrorAsked = ball;
+        sH.mirrorBall = (Rand_ZeroOne() < GdfTune(big ? "hero.mirror_big_chance" : "hero.mirror_chance", big ? 0.35f : 0.45f))
+                            ? ball
+                            : nullptr;
+    }
+    if ((sH.mirrorBall != ball) || (sH.spin > 0) || (sH.swingBall == ball)) {
+        return false;
+    }
+    // shield up, square to it
+    s16 toBall = Math_Vec3f_Yaw(&hero->actor.world.pos, &ball->world.pos);
+    hero->actor.shape.rot.y = hero->actor.world.rot.y = hero->yaw = toBall;
+    input->cur.button = BTN_Z | BTN_R;
+    input->press.button = (sH.mirrorUp ? 0 : BTN_R);
+    input->cur.stick_x = input->cur.stick_y = 0;
+    PadUtils_UpdateRelXY(input);
+    sH.mirrorUp = true;
+    if (d < MAX(GdfTune(big ? "hero.mirror_big_range" : "hero.mirror_range", big ? 140.0f : 105.0f), ball->speedXZ * 2.5f)) {
+        Vec3f at = hero->actor.world.pos;
+
+        at.x += Math_SinS(toBall) * 30.0f;
+        at.z += Math_CosS(toBall) * 30.0f;
+        at.y += 45.0f;
+        BossGanon_HeroReturnBall(play, ball);
+        if (!big) {
+            ball->speedXZ = MIN(ball->speedXZ * GdfTune("hero.mirror_speed", 1.3f), 48.0f);
+        }
+        SoundSource_PlaySfxAtFixedWorldPos(play, &at, 30, NA_SE_IT_SHIELD_REFLECT_MG);
+        EffectSsHitMark_SpawnFixedScale(play, 3, &at);
+        for (s32 i = 0; i < 10; i++) {
+            SparkleAt(play, &at, 255, 220, 120, 1400);
+        }
+        LightRing(play, at, 255, 230, 150, 18, 30, 10);
+        sH.mirrorBall = nullptr;
+        sH.mirrorUp = false;
+        return false;
+    }
+    return true;
+}
+
 bool Tennis(PlayState* play, Player* hero, Input* input, u8 attacking) {
     s32 big = false;
     Actor* ball;
@@ -2522,6 +2571,9 @@ bool Tennis(PlayState* play, Player* hero, Input* input, u8 attacking) {
     sH.bigDist = ((ball != nullptr) && big) ? d : 9999.0f;
     if ((ball == nullptr) || !attacking || (hero->knockbackType != 0) || (sH.fallenT > 0)) {
         return false;
+    }
+    if (MirrorShield(play, hero, input, ball, big, d)) {
+        return true;
     }
     if (big) {
         // A spin attack, charged as it comes

@@ -11,6 +11,11 @@
 #include "objects/object_zl2/object_zl2.h"
 #include "objects/object_zl2_anime1/object_zl2_anime1.h"
 #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
+#include "soh/Enhancements/ExtraModes/GanondorfTuning.h"
+#include "objects/gameplay_keep/gameplay_keep.h"
+#include "objects/object_link_boy/object_link_boy.h"
+
+static s16 sGdfVlState = 0; // (Play as Ganondorf, the villain Link in the crystal scene: 0 none, 1 there, 2 gone)
 
 #define FLAGS ACTOR_FLAG_UPDATE_CULLING_DISABLED
 
@@ -100,6 +105,7 @@ const ActorInit En_Zl2_InitVars = {
 };
 
 void EnZl2_Destroy(Actor* thisx, PlayState* play) {
+    sGdfVlState = 0;
     EnZl2* this = (EnZl2*)thisx;
 
     SkelAnime_Free(&this->skelAnime, play);
@@ -654,6 +660,138 @@ void func_80B4FF84(EnZl2* this, PlayState* play) {
     }
 }
 
+// SoH: "Play as Ganondorf", Link as the villain: in the Temple of Time it's Link, not Ganondorf's voice alone, who seals
+// Zelda away. He steps out of a flash of light, raises his hands, and the crystal that closes round her is of golden
+// light; as it fades with her, he's gone in another flash. (Ganondorf's lines in it become Link's grunts:
+// GanondorfVillainLink.cpp)
+s32 GdfVillain_On(PlayState* play);
+s32 PlayAsGanondorf_ShouldHideLink(PlayState* play, Player* player);
+static SkelAnime sGdfVlSkel;
+static Vec3s sGdfVlJoints[PLAYER_LIMB_BUF_COUNT];
+static Vec3s sGdfVlMorph[PLAYER_LIMB_BUF_COUNT];
+static s16 sGdfVlT = 0;
+static Vec3f sGdfVlPos;
+static s16 sGdfVlYaw;
+
+static s32 EnZl2_GdfVillain(PlayState* play) {
+    return (play->sceneNum == SCENE_TEMPLE_OF_TIME) && GdfVillain_On(play) &&
+           PlayAsGanondorf_ShouldHideLink(play, GET_PLAYER(play));
+}
+
+static void EnZl2_GdfVillainFlash(PlayState* play, Vec3f* at) {
+    static Vec3f zero = { 0.0f, 0.0f, 0.0f };
+    static Vec3f accel = { 0.0f, 0.0f, 0.0f };
+    Color_RGBA8 prim = { 255, 255, 255, 255 };
+    Color_RGBA8 env = { 255, 220, 120, 255 };
+    Vec3f ring = *at;
+    s32 i;
+
+    ring.y += 40.0f;
+    EffectSsBlast_Spawn(play, &ring, &zero, &zero, &prim, &env, 20, 40, 35, 14);
+    for (i = 0; i < 16; i++) {
+        Vec3f pos = { at->x + Rand_CenteredFloat(60.0f), at->y + Rand_ZeroFloat(90.0f), at->z + Rand_CenteredFloat(60.0f) };
+        Vec3f vel = { Rand_CenteredFloat(2.0f), 1.0f + Rand_ZeroFloat(2.0f), Rand_CenteredFloat(2.0f) };
+
+        EffectSsKiraKira_SpawnDispersed(play, &pos, &vel, &accel, &prim, &env, 1400, 18);
+    }
+    SoundSource_PlaySfxAtFixedWorldPos(play, at, 40, NA_SE_EV_LINK_WARP);
+}
+
+// The crystal begins: he appears, off to one side of her, facing her
+static void EnZl2_GdfVillainAppear(EnZl2* this, PlayState* play) {
+    Player* player = GET_PLAYER(play);
+    s16 toPlayer = Math_Vec3f_Yaw(&this->actor.world.pos, &player->actor.world.pos);
+    s16 yaw = (s16)(toPlayer + (s16)(GdfTune("villain.crystal_angle", 70.0f) * (0x8000 / 180.0f)));
+    f32 dist = GdfTune("villain.crystal_dist", 230.0f);
+    s32 age = gSaveContext.linkAge;
+
+    if (!EnZl2_GdfVillain(play)) {
+        return;
+    }
+    sGdfVlPos.x = this->actor.world.pos.x + Math_SinS(yaw) * dist;
+    sGdfVlPos.z = this->actor.world.pos.z + Math_CosS(yaw) * dist;
+    sGdfVlPos.y = player->actor.world.pos.y;
+    sGdfVlYaw = Math_Vec3f_Yaw(&sGdfVlPos, &this->actor.world.pos);
+    gSaveContext.linkAge = LINK_AGE_ADULT;
+    SkelAnime_InitLink(play, &sGdfVlSkel, gPlayerSkelHeaders[LINK_AGE_ADULT],
+                       (LinkAnimationHeader*)gPlayerAnim_link_magic_kaze1, 9, sGdfVlJoints, sGdfVlMorph,
+                       PLAYER_LIMB_MAX);
+    gSaveContext.linkAge = age;
+    LinkAnimation_Change(play, &sGdfVlSkel, (LinkAnimationHeader*)gPlayerAnim_link_magic_kaze1, 1.0f, 0.0f,
+                         Animation_GetLastFrame(gPlayerAnim_link_magic_kaze1), ANIMMODE_ONCE, 0.0f);
+    sGdfVlState = 1;
+    sGdfVlT = 0;
+    EnZl2_GdfVillainFlash(play, &sGdfVlPos);
+    Audio_PlaySfxGeneral(NA_SE_VO_LI_SWORD_L, &gSfxDefaultPos, 4, &gSfxDefaultFreqAndVolScale,
+                         &gSfxDefaultFreqAndVolScale, &gSfxDefaultReverb);
+}
+
+static void EnZl2_GdfVillainUpdate(EnZl2* this, PlayState* play) {
+    if (sGdfVlState != 1) {
+        return;
+    }
+    if (!EnZl2_GdfVillain(play) || (play->csCtx.state == CS_STATE_IDLE)) {
+        sGdfVlState = 0;
+        return;
+    }
+    sGdfVlT++;
+    if ((sGdfVlSkel.animation == (LinkAnimationHeader*)gPlayerAnim_link_magic_kaze1) &&
+        (sGdfVlSkel.curFrame >= sGdfVlSkel.endFrame - 1.0f)) {
+        LinkAnimation_Change(play, &sGdfVlSkel, (LinkAnimationHeader*)gPlayerAnim_link_magic_kaze2, 1.0f, 0.0f,
+                             Animation_GetLastFrame(gPlayerAnim_link_magic_kaze2), ANIMMODE_LOOP, -6.0f);
+    }
+    LinkAnimation_Update(play, &sGdfVlSkel);
+    // (the light in his raised hands, pouring into the crystal)
+    if ((sGdfVlT % 3) == 0) {
+        static Vec3f accel = { 0.0f, 0.0f, 0.0f };
+        Color_RGBA8 prim = { 255, 255, 255, 255 };
+        Color_RGBA8 env = { 255, 210, 100, 255 };
+        Vec3f hands = { sGdfVlPos.x + Math_SinS(sGdfVlYaw) * 10.0f, sGdfVlPos.y + 95.0f + Rand_CenteredFloat(10.0f),
+                        sGdfVlPos.z + Math_CosS(sGdfVlYaw) * 10.0f };
+        Vec3f vel = { Math_SinS(sGdfVlYaw) * 2.0f, Rand_CenteredFloat(0.6f), Math_CosS(sGdfVlYaw) * 2.0f };
+
+        EffectSsKiraKira_SpawnDispersed(play, &hands, &vel, &accel, &prim, &env, 1100, 20);
+    }
+    // she fades away in it: so does he
+    if ((this->drawConfig == 1) && (this->alpha < 60) && (this->action > 16) && (sGdfVlT > 40)) {
+        EnZl2_GdfVillainFlash(play, &sGdfVlPos);
+        sGdfVlState = 2;
+    }
+}
+
+static s32 EnZl2_GdfVillainLimb(PlayState* play, s32 limbIndex, Gfx** dList, Vec3f* pos, Vec3s* rot, void* thisx) {
+    if (limbIndex == PLAYER_LIMB_L_HAND) {
+        *dList = gLinkAdultLeftHandNearDL;
+    } else if (limbIndex == PLAYER_LIMB_R_HAND) {
+        *dList = gLinkAdultRightHandNearDL;
+    } else if (limbIndex == PLAYER_LIMB_SHEATH) {
+        *dList = gLinkAdultMasterSwordAndSheathNearDL;
+    }
+    return false;
+}
+
+static void EnZl2_GdfVillainDraw(EnZl2* this, PlayState* play) {
+    s32 age = gSaveContext.linkAge;
+    f32 scale = 0.01f * GdfTune("villain.crystal_link_scale", 1.0f);
+
+    if (sGdfVlState != 1) {
+        return;
+    }
+    OPEN_DISPS(play->state.gfxCtx);
+    Matrix_Push();
+    Matrix_Translate(sGdfVlPos.x, sGdfVlPos.y, sGdfVlPos.z, MTXMODE_NEW);
+    Matrix_RotateY(BINANG_TO_RAD(sGdfVlYaw), MTXMODE_APPLY);
+    Matrix_Scale(scale, scale, scale, MTXMODE_APPLY);
+    gSPSegment(POLY_OPA_DISP++, 0x0C, gCullBackDList);
+    gSPSegment(POLY_XLU_DISP++, 0x0C, gCullBackDList);
+    gSaveContext.linkAge = LINK_AGE_ADULT;
+    Player_DrawImpl(play, sGdfVlSkel.skeleton, sGdfVlJoints, sGdfVlSkel.dListCount, 0, PLAYER_TUNIC_KOKIRI, 0, 0,
+                    EnZl2_GdfVillainLimb, NULL, &this->actor);
+    gSaveContext.linkAge = age;
+    Matrix_Pop();
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
 void func_80B4FFF0(EnZl2* this, PlayState* play) {
     f32 posX;
     f32 posY;
@@ -851,6 +989,7 @@ void func_80B50780(EnZl2* this, PlayState* play) {
     this->drawConfig = 1;
     this->actor.shape.shadowAlpha = 0xFF;
     func_80B4FFF0(this, play);
+    EnZl2_GdfVillainAppear(this, play);
     EnZl2_setEyesIndex(this, 3);
 }
 
@@ -1594,6 +1733,7 @@ void EnZl2_Update(Actor* thisx, PlayState* play) {
         return;
     }
     sActionFuncs[this->action](this, play);
+    EnZl2_GdfVillainUpdate(this, play);
 }
 
 void EnZl2_Init(Actor* thisx, PlayState* play) {
@@ -1690,4 +1830,5 @@ void EnZl2_Draw(Actor* thisx, PlayState* play) {
         return;
     }
     sDrawFuncs[this->drawConfig](this, play);
+    EnZl2_GdfVillainDraw(this, play);
 }
