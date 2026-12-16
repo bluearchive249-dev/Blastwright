@@ -23,6 +23,8 @@ s32 GdfLegend_Active(void);
 s32 GdfLegend_IsPlayer(Actor* actor);
 // Player_Update, with the input Link is about to act on: his sword arts, specials and levitation
 void GdfLegend_FilterInput(PlayState* play, Player* player, Input* input);
+// Player_Draw, after him: his arts' own things (the Hammer of Justice's boulders of light)
+void GdfLegend_DrawArts(PlayState* play, Player* player);
 // His Light Aura blazing (his glow brighter)
 s32 GdfLegend_AuraGlow(void);
 // Back on the file select: Ganondorf's systems back on, if a Legendary file had them off

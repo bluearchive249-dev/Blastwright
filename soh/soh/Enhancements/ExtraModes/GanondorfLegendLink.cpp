@@ -27,6 +27,7 @@
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/ShipInit.hpp"
 #include "soh/cvar_prefixes.h"
+#include "soh/frame_interpolation.h"
 #include <libultraship/bridge/consolevariablebridge.h>
 #include <ship/Context.h>
 #include <ship/window/Window.h>
@@ -41,6 +42,7 @@ extern "C" {
 #include "functions.h"
 #include "variables.h"
 #include "objects/gameplay_keep/gameplay_keep.h"
+#include "objects/gameplay_field_keep/gameplay_field_keep.h"
 #include "GanondorfTuning.h"
 #include "GanondorfLegendLink.h"
 #include "GanondorfLegendText.h"
@@ -63,6 +65,16 @@ void SaveCVars() {
 
 s32 Tune(const char* key, f32 def, s32 lo, s32 hi) {
     return CLAMP((s32)GdfTune(key, def), lo, hi);
+}
+
+// His levitation's poses (legend.levitate_pose, legend.levitate_glide_pose): 0 rising in the light as through a blue
+// warp, 1 the Legendary Hero's own flight (the boss's: a fall held), 2 his battle stance
+const char* LevitatePose(bool gliding) {
+    static const char* sPoses[3] = { gPlayerAnim_link_demo_warp, gPlayerAnim_link_normal_fall_wait,
+                                     gPlayerAnim_link_fighter_wait_long };
+    s32 i = gliding ? (s32)CLAMP(GdfTune("legend.levitate_glide_pose", 1.0f), 0.0f, 2.0f)
+                    : (s32)CLAMP(GdfTune("legend.levitate_pose", 0.0f), 0.0f, 2.0f);
+    return sPoses[i];
 }
 
 bool sLegendFile = false; // the file being played is a Legendary one (decided as it's loaded)
@@ -106,6 +118,9 @@ struct LegendState {
     bool levitating = false;
     bool soft = false;    // floating down after it (or after an art in the air): no fall damage
     bool needFreshL = false;
+    bool gliding = false;   // (his levitation's pose: still, or gliding)
+    bool slashQueued = false; // (B again in an air slash: another straight after)
+    s16 slashSide = 0;
     s16 lHeld = 0;
     f32 levY = 0.0f;
     f32 levSpeed = 0.0f;
@@ -126,9 +141,9 @@ Actor* sThreat = nullptr;
 
 // ---- Little things ----
 
-void Anim(PlayState* play, Player* p, const char* anim, bool loop, f32 morph = -6.0f) {
+void Anim(PlayState* play, Player* p, const char* anim, bool loop, f32 morph = -6.0f, f32 speed = 1.0f) {
     LinkAnimationHeader* a = ANIM(anim);
-    LinkAnimation_Change(play, &p->skelAnime, a, 1.0f, 0.0f, (f32)Animation_GetLastFrame(a),
+    LinkAnimation_Change(play, &p->skelAnime, a, speed, 0.0f, (f32)Animation_GetLastFrame(a),
                          (u8)(loop ? ANIMMODE_LOOP : ANIMMODE_ONCE), morph);
 }
 
@@ -426,14 +441,14 @@ void EndArt(PlayState* play, Player* p) {
 
     sL.art = LA_NONE;
     sL.pin = false;
-    sL.artCd = (s16)Tune("legend.art_wait", 8.0f, 0, 600);
+    sL.artCd = (s16)Tune("legend.art_wait", 0.0f, 0, 600);
     if (art == LA_FLURRY) {
         sL.slowT = MIN(sL.slowT, (s16)8); // (the world back to its pace)
     }
     p->actor.velocity.y = 0.0f;
     if (sL.levitating) {
         sL.levY = p->actor.world.pos.y; // (still up: he hovers on where the art left him)
-        Anim(play, p, gPlayerAnim_link_fighter_wait_long, true, -6.0f);
+        Anim(play, p, LevitatePose(sL.gliding), true, -6.0f);
         return;
     }
     p->stateFlags3 &= ~PLAYER_STATE3_PAUSE_ACTION_FUNC;
@@ -837,20 +852,33 @@ void RunFlurry(PlayState* play, Player* p, s16 t) {
 }
 
 // A slash in the air, levitating
+// (quick: legend.air_slash_speed, its length legend.air_slash_frames; B again in it, another straight after, the
+// other way)
 void RunAirSlash(PlayState* play, Player* p, s16 t) {
+    s16 len = (s16)Tune("legend.air_slash_frames", 7.0f, 3, 60);
+    s16 hit = (s16)Tune("legend.air_slash_hit", 2.0f, 0, 59);
+
     if (t == 0) {
-        Anim(play, p, (Rand_ZeroOne() < 0.5f) ? gPlayerAnim_link_fighter_Lside_kiru : gPlayerAnim_link_fighter_Rside_kiru,
-             false, -1.0f);
+        sL.slashQueued = false;
+        sL.slashSide ^= 1;
+        Anim(play, p, sL.slashSide ? gPlayerAnim_link_fighter_Lside_kiru : gPlayerAnim_link_fighter_Rside_kiru, false,
+             -1.0f, GdfTune("legend.air_slash_speed", 1.8f));
         Sound(p, NA_SE_IT_SWORD_SWING_HARD);
-        Voice(p, NA_SE_VO_LI_SWORD_N);
+        if ((sL.slashSide == 0) || (Rand_ZeroOne() < 0.3f)) {
+            Voice(p, NA_SE_VO_LI_SWORD_N);
+        }
     }
-    if (t == 3) {
+    if (t == MIN(hit, len - 1)) {
         Vec3f at = AheadOf(p, 0.0f, 50.0f);
         StrikeAt(play, p, sBlade, at, 50.0f, 40.0f, 80.0f, kSword, (u8)Tune("legend.air_damage", 2.0f, 0, 255));
         at.y += 30.0f;
         Sparkles(play, &at, 4, 255, 240, 170, 30.0f);
     }
-    if (t > 12) {
+    if (t >= len) {
+        if (sL.slashQueued) {
+            sL.t = 0; // (the next, straight away)
+            return;
+        }
         EndArt(play, p);
     }
 }
@@ -891,6 +919,7 @@ struct Orb {
     s16 t = 0;
     s16 hold = 0;
     s16 flying = 0;
+    f32 spin = 0.0f;
 };
 Orb sOrbs[6];
 
@@ -926,6 +955,7 @@ void UpdateOrbs(PlayState* play, Player* p) {
             continue;
         }
         b.t++;
+        b.spin += GdfTune("legend.boulder_spin", 0.08f);
         if (b.t <= b.hold) {
             // up out of the ground, and held there
             Math_ApproachF(&b.pos.x, b.home.x, 0.3f, 20.0f);
@@ -970,9 +1000,8 @@ void UpdateOrbs(PlayState* play, Player* p) {
                 continue;
             }
         }
-        // the boulder of light itself: a bright knot of sparkles, a trail behind it when it flies
-        SparkleAt(play, &b.pos, 255, 245, 190, 2200);
-        SparkleAt(play, &b.pos, 255, 220, 120, 1600);
+        // (the boulder itself is drawn with him, GdfLegend_DrawArts: the boss Hero's rock in gold light; sparkles off it)
+        SparkleAt(play, &b.pos, 255, 245, 190, 1200);
         if ((b.t % 2) == 0) {
             Vec3f at = b.pos;
             at.y -= 15.0f;
@@ -1216,7 +1245,8 @@ void StartLevitating(PlayState* play, Player* p) {
     p->stateFlags2 &= ~PLAYER_STATE2_HOPPING;
     p->stateFlags3 |= PLAYER_STATE3_PAUSE_ACTION_FUNC;
     SwordInHand(p);
-    Anim(play, p, gPlayerAnim_link_fighter_wait_long, true, -8.0f);
+    sL.gliding = false;
+    Anim(play, p, LevitatePose(false), true, -8.0f);
     Sound(p, NA_SE_EV_FAIRY_DASH);
     Vec3f at = p->actor.world.pos;
     Sparkles(play, &at, 10, 255, 240, 170);
@@ -1260,6 +1290,13 @@ void LevitateInput(PlayState* play, Player* p, Input* input) {
     }
     f32 target = (mag / 60.0f) * ((f32)R_RUN_SPEED_LIMIT / 100.0f) * GdfTune("legend.levitate_speed", 1.0f);
     Math_StepToF(&sL.levSpeed, target, (target > sL.levSpeed) ? 1.5f : 2.0f);
+    if (sL.art == LA_NONE) {
+        bool glide = sL.levSpeed > GdfTune("legend.levitate_glide_at", 3.0f);
+        if (glide != sL.gliding) {
+            sL.gliding = glide;
+            Anim(play, p, LevitatePose(glide), true, -10.0f);
+        }
+    }
     Actor* focus = Targeted(p);
     if (sL.art == LA_NONE) {
         if (focus != nullptr) {
@@ -1307,7 +1344,7 @@ void LevitateApply(PlayState* play, Player* p) {
 void StartSpecial(PlayState* play, Player* p, Special sp) {
     static const char* keys[SP_COUNT] = { "legend.aura_wait", "legend.hammer_wait", "legend.chu_wait",
                                           "legend.bind_wait" };
-    static const f32 defs[SP_COUNT] = { 300.0f, 450.0f, 360.0f, 420.0f };
+    static const f32 defs[SP_COUNT] = { 0.0f, 0.0f, 0.0f, 0.0f }; // (none: on demand, like his boss form)
     Actor* foe = nullptr;
 
     if ((sL.cd[sp] > 0) || (sL.art != LA_NONE) || Busy(play, p) || !Tune("legend.specials", 1.0f, 0, 1)) {
@@ -1736,6 +1773,9 @@ extern "C" void GdfLegend_FilterInput(PlayState* play, Player* player, Input* in
         StopLevitating(play, player);
     }
     if (sL.art != LA_NONE) {
+        if ((sL.art == LA_AIRSLASH) && CHECK_BTN_ALL(input->press.button, BTN_B)) {
+            sL.slashQueued = true;
+        }
         RunArt(play, player);
         if (sL.levitating) {
             LevitateInput(play, player, input);
@@ -1795,4 +1835,39 @@ extern "C" void GdfLegend_DrawFileSelectHint(GraphicsContext* gfxCtx, u8 alpha) 
                             G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
     }
     CLOSE_DISPS(gfxCtx);
+}
+
+// Player_Draw, after him: the Hammer of Justice's boulders of light (the boss Hero's: the rock, in the Light Arrow's gold)
+extern "C" void GdfLegend_DrawArts(PlayState* play, Player* player) {
+    if (!GdfLegend_IsPlayer(&player->actor)) {
+        return;
+    }
+    bool any = false;
+    for (const Orb& b : sOrbs) {
+        any = any || b.on;
+    }
+    if (!any) {
+        return;
+    }
+    f32 sc = GdfTune("legend.boulder_scale", 0.35f);
+
+    OPEN_DISPS(play->state.gfxCtx);
+    Gfx_SetupDL_25Opa(play->state.gfxCtx);
+    POLY_OPA_DISP = Gfx_SetFog2(POLY_OPA_DISP, 255, 235, 150, 0, 0, 3000);
+    for (const Orb& b : sOrbs) {
+        if (!b.on) {
+            continue;
+        }
+        FrameInterpolation_RecordOpenChild(&b, 0); // (each its own, for the smoothing between frames)
+        Matrix_Translate(b.pos.x, b.pos.y - 25.0f * (sc / 0.12f), b.pos.z, MTXMODE_NEW);
+        Matrix_RotateY(b.spin, MTXMODE_APPLY);
+        Matrix_RotateX(b.spin * 1.3f, MTXMODE_APPLY);
+        Matrix_Scale(sc, sc, sc, MTXMODE_APPLY);
+        gSPMatrix(POLY_OPA_DISP++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+        gDPSetPrimColor(POLY_OPA_DISP++, 0, 0, 255, 245, 200, 255);
+        gSPDisplayList(POLY_OPA_DISP++, (Gfx*)gSilverRockDL);
+        FrameInterpolation_RecordCloseChild();
+    }
+    POLY_OPA_DISP = Play_SetFog(play, POLY_OPA_DISP);
+    CLOSE_DISPS(play->state.gfxCtx);
 }

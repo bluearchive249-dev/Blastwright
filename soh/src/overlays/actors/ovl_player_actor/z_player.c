@@ -12680,6 +12680,7 @@ void Player_Draw(Actor* thisx, PlayState* play2) {
         }
         // SoH: Play as Ganondorf, Legendary Link Mode: his armour over his white tunic
         GdfHero_LegendArmor(play, this);
+        GdfLegend_DrawArts(play, this);
 
         if (this->stateFlags2 & PLAYER_STATE2_FROZEN) {
             f32 scale = (this->av1.actionVar1 >> 1) * 22.0f;
