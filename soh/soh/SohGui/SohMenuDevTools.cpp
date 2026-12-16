@@ -187,6 +187,17 @@ void SohMenu::AddMenuDevTools() {
         .HideInSearch(true)
         .Options(WindowButtonOptions().Tooltip("Enables the separate Collision Viewer Window."));
 
+    // Ganondorf Studio (Play as Ganondorf): the game editor
+    path.sidebarName = "Ganondorf Studio";
+    AddSidebarEntry("Dev Tools", path.sidebarName, 2);
+    AddWidget(path, "Popout Ganondorf Studio", WIDGET_WINDOW_BUTTON)
+        .CVar(CVAR_WINDOW("GdfStudio"))
+        .WindowName("Ganondorf Studio")
+        .HideInSearch(true)
+        .Options(WindowButtonOptions().Tooltip(
+            "The game editor: a free camera and an overhead view with click-and-drag actors, every area, every sound "
+            "and piece of music, camera spots, cutscenes, and the Map Editor."));
+
     // Map Editor (Play as Ganondorf)
     path.sidebarName = "Map Editor";
     AddSidebarEntry("Dev Tools", path.sidebarName, 2);

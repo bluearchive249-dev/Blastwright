@@ -28,6 +28,7 @@
 #include "soh/Enhancements/ExtraModes/PlayAsGanondorf.h"
 #include "soh/Enhancements/ExtraModes/GanondorfInvasion.h"
 #include "soh/Enhancements/ExtraModes/GanondorfLegendLink.h"
+#include "soh/Enhancements/ExtraModes/GanondorfStudio.h"
 #include "soh/Enhancements/Items/BeamosBlaster.h"
 #include "soh/Enhancements/randomizer/randomizer_entrance.h"
 #include "soh/Enhancements/randomizer/randomizer_grotto.h"
@@ -12376,6 +12377,8 @@ void Player_Update(Actor* thisx, PlayState* play) {
             GdfInvasion_FilterLinkInput(play, &input);
             // SoH: Play as Ganondorf, Legendary Link Mode (a file named Link: the Legendary Hero's arts on top of Link's)
             GdfLegend_FilterInput(play, this, &input);
+            // SoH: Play as Ganondorf, Ganondorf Studio: he stands while its camera or one of its cutscenes has him
+            GdfStudio_FilterInput(play, this, &input);
         }
 
         if (CVarGetFloat(CVAR_CHEAT("SpeedModifier.Value"), 1.0f) != 1.0f &&

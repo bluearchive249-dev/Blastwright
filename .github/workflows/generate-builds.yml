@@ -44,6 +44,7 @@ jobs:
         retention-days: 3
 
   build-macos:
+    if: github.ref_name != 'studio' # (the private Studio build: Windows only)
     needs: generate-soh-otr
     runs-on: macos-14
     steps:
@@ -97,6 +98,7 @@ jobs:
           readme.txt
 
   build-linux:
+    if: github.ref_name != 'studio' # (the private Studio build: Windows only)
     needs: generate-soh-otr
     strategy:
       fail-fast: false

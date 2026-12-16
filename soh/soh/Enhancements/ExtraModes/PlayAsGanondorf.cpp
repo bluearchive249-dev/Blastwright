@@ -1067,6 +1067,7 @@ static bool LowerForVillain(PlayState* play, Vec3f* eye, Vec3f* at) {
 }
 
 extern "C" s32 GdfHero_OwnCamera(s16 camId);
+extern "C" s32 GdfStudio_OwnCamera(s16 camId);
 
 extern "C" s32 PlayAsGanondorf_AdjustCutsceneView(Camera* camera, Vec3f* eye, Vec3f* at) {
     PlayState* play = camera->play;
@@ -1074,7 +1075,7 @@ extern "C" s32 PlayAsGanondorf_AdjustCutsceneView(Camera* camera, Vec3f* eye, Ve
     f32 lift = CVarGetFloat(CVAR_PLAY_AS_GDF("CutsceneCameraLift"), 1.0f);
 
     // The Hero's victory scene: its shots are set for Ganondorf already (raised, the low ones were lifted off the floor)
-    if ((play != NULL) && GdfHero_OwnCamera(camera->thisIdx)) {
+    if ((play != NULL) && (GdfHero_OwnCamera(camera->thisIdx) || GdfStudio_OwnCamera(camera->thisIdx))) {
         return false;
     }
     // Link as the villain: framed for Ganondorf's height, brought down to his

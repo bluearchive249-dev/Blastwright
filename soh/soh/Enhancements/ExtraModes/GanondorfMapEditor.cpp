@@ -48,6 +48,7 @@ extern PlayState* gPlayState;
 }
 
 #include "GanondorfBuild.h" // (Terraform: build pieces, sculpting, and the custom areas' ground)
+#include "GanondorfStudio.h"
 
 namespace {
 
@@ -2695,7 +2696,8 @@ class GdfMapEditorWindow : public Ship::GuiWindow {
     void DrawElement() override;
 };
 
-void GdfMapEditorWindow::DrawElement() {
+// The editor itself (its window's, and the Map Editor tab's inside Ganondorf Studio)
+void DrawEditorBody() {
     PlayState* play = gPlayState;
     if (play == nullptr) {
         ImGui::TextDisabled("Load a save and walk into an area to edit it.");
@@ -2776,6 +2778,10 @@ void GdfMapEditorWindow::DrawElement() {
         }
         ImGui::EndTabBar();
     }
+}
+
+void GdfMapEditorWindow::DrawElement() {
+    DrawEditorBody();
 }
 
 // The game's own actors, as their room spawns them: hidden, moved or with other params, as the layout says
@@ -2908,6 +2914,31 @@ void GdfMapEdit_AreaLoading(PlayState* play, CollisionHeader* header) {
             sStatus = "The layout's terrain has an error; the save's build is used";
         }
     }
+}
+
+// ---- For Ganondorf Studio ----
+
+void GdfMapEditor_DrawEditor() {
+    DrawEditorBody();
+}
+
+void GdfMapEditor_Select(Actor* actor) {
+    Select(actor);
+}
+
+Actor* GdfMapEditor_Selected() {
+    return IsLive(gPlayState, sSel) ? sSel : nullptr;
+}
+
+void GdfMapEditor_Moved(Actor* actor) {
+    if ((actor != nullptr) && (gPlayState != nullptr)) {
+        EnsureLayout(gPlayState);
+        RecordActorPlace(actor);
+    }
+}
+
+const char* GdfMapEditor_ActorLabel(s16 id) {
+    return ActorLabel(id);
 }
 
 std::shared_ptr<Ship::GuiWindow> GdfMapEditor_CreateWindow() {

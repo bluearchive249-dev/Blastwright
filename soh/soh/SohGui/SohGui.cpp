@@ -25,6 +25,7 @@
 #include "soh/Enhancements/ExtraModes/GanondorfInvasion.h"
 std::shared_ptr<Ship::GuiWindow> GdfSpawner_CreateWindow();
 std::shared_ptr<Ship::GuiWindow> GdfMapEditor_CreateWindow();
+std::shared_ptr<Ship::GuiWindow> GdfStudio_CreateWindow();
 #include "soh/Enhancements/audio/AudioEditor.h"
 #include "soh/Enhancements/controls/InputViewer.h"
 #include "soh/Enhancements/cosmetics/CosmeticsEditor.h"
@@ -117,6 +118,7 @@ std::shared_ptr<AnchorRoomWindow> mAnchorRoomWindow;
 std::shared_ptr<Ship::GuiWindow> mGdfInvasionHud;
 std::shared_ptr<Ship::GuiWindow> mGdfSpawner;
 std::shared_ptr<Ship::GuiWindow> mGdfMapEditor;
+std::shared_ptr<Ship::GuiWindow> mGdfStudio;
 
 UIWidgets::Colors GetMenuThemeColor() {
     return mSohMenu->GetMenuThemeColor();
@@ -283,6 +285,8 @@ void SetupGuiElements() {
     mGdfSpawner->Show();
     mGdfMapEditor = GdfMapEditor_CreateWindow();
     gui->AddGuiWindow(mGdfMapEditor);
+    mGdfStudio = GdfStudio_CreateWindow();
+    gui->AddGuiWindow(mGdfStudio);
 }
 
 void Destroy() {
@@ -323,6 +327,7 @@ void Destroy() {
     mGdfInvasionHud = nullptr;
     mGdfSpawner = nullptr;
     mGdfMapEditor = nullptr;
+    mGdfStudio = nullptr;
 }
 
 void RegisterPopup(std::string title, std::string message, std::string button1, std::string button2,
