@@ -39,6 +39,7 @@ async function refreshState() {
 setInterval(refreshState, 3000);
 setInterval(() => fetch("/api/ping").catch(() => {}), 5000);
 fetch("/api/ping");
+$("#studio").onclick = async () => { try { await api("/api/studio", { method: "POST" }); toast("Starting the game with Ganondorf Studio open…"); } catch (e) { toast("Couldn't: " + e.message, 5000); } };
 $("#launch").onclick = async () => { try { await api("/api/launch", { method: "POST" }); toast("Starting the game…"); } catch (e) { toast("Couldn't start it: " + e.message, 4000); } };
 $("#folder").onclick = () => fetch("/api/folder", { method: "POST" });
 $("#quit").onclick = async () => {
