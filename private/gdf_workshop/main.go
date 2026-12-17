@@ -213,6 +213,25 @@ func main() {
 		}
 		w.Write([]byte("ok"))
 	})
+	// Ganondorf Studio: the game started with the Studio's window open (set in its settings before it starts)
+	mux.HandleFunc("/api/studio", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			return
+		}
+		if gameRunning() {
+			http.Error(w, "the game is running: open the Studio from its Dev Tools menu (or close the game first)", http.StatusConflict)
+			return
+		}
+		if err := setStudioOpen(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := launchGame(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Write([]byte("ok"))
+	})
 	mux.HandleFunc("/api/folder", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			openFolder(gameDir)
@@ -242,4 +261,37 @@ func main() {
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		os.Exit(1)
 	}
+}
+
+// The game's settings (shipofharkinian.json): the Studio's window open when it starts
+func setStudioOpen() error {
+	path := gp("shipofharkinian.json")
+	var root map[string]any
+	if b, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(b, &root); err != nil {
+			return fmt.Errorf("the game's settings file can't be read: %v", err)
+		}
+	}
+	if root == nil {
+		root = map[string]any{}
+	}
+	cvars, _ := root["CVars"].(map[string]any)
+	if cvars == nil {
+		cvars = map[string]any{}
+		root["CVars"] = cvars
+	}
+	wins, _ := cvars["gOpenWindows"].(map[string]any)
+	if wins == nil {
+		wins = map[string]any{}
+		cvars["gOpenWindows"] = wins
+	}
+	if v, ok := wins["GdfStudio"].(float64); ok && v == 1 {
+		return nil
+	}
+	wins["GdfStudio"] = 1
+	out, err := json.MarshalIndent(root, "", "    ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, out, 0644)
 }
