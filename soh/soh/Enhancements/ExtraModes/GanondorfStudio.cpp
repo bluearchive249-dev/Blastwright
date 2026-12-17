@@ -39,6 +39,7 @@
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/Enhancements/custom-message/CustomMessageManager.h"
 #include "soh/ShipInit.hpp"
+#include "soh/ResourceManagerHelpers.h"
 #include "soh/cvar_prefixes.h"
 #include "soh/util.h"
 #include <libultraship/bridge/consolevariablebridge.h>
@@ -468,8 +469,9 @@ const char* sCatNames[ACTORCAT_MAX] = { "Switch", "Background", "Player", "Explo
 
 // ---- The Studio's camera (its view, a camera spot, a cutscene) ----
 
-enum CamOwner { OWN_NONE, OWN_EDITOR, OWN_SPOT, OWN_CUTSCENE };
+enum CamOwner { OWN_NONE, OWN_EDITOR, OWN_SPOT, OWN_CUTSCENE, OWN_GAMECS };
 s16 sCam = 0;
+s16 sPrevCam = CAM_ID_MAIN; // (the camera that was showing before the Studio's: the game's own, or a cutscene's)
 int sCamOwner = OWN_NONE;
 
 void StudioCamera(PlayState* play, int owner, Vec3f eye, Vec3f at, f32 fov) {
@@ -478,7 +480,11 @@ void StudioCamera(PlayState* play, int owner, Vec3f eye, Vec3f at, f32 fov) {
         if (sCam == 0) {
             return;
         }
-        Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_WAIT);
+        sPrevCam = play->activeCamera;
+        if ((sPrevCam < 0) || (sPrevCam >= NUM_CAMS) || (play->cameraPtrs[sPrevCam] == nullptr)) {
+            sPrevCam = CAM_ID_MAIN;
+        }
+        Play_ChangeCameraStatus(play, sPrevCam, CAM_STAT_WAIT);
         Play_ChangeCameraStatus(play, sCam, CAM_STAT_ACTIVE);
     }
     sCamOwner = owner;
@@ -488,7 +494,9 @@ void StudioCamera(PlayState* play, int owner, Vec3f eye, Vec3f at, f32 fov) {
 
 void StudioCameraOff(PlayState* play) {
     if ((sCam != 0) && (play != nullptr)) {
-        Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_ACTIVE);
+        s16 back = ((sPrevCam >= 0) && (sPrevCam < NUM_CAMS) && (play->cameraPtrs[sPrevCam] != nullptr)) ? sPrevCam
+                                                                                                         : CAM_ID_MAIN;
+        Play_ChangeCameraStatus(play, back, CAM_STAT_ACTIVE);
         Play_ClearCamera(play, sCam);
     }
     sCam = 0;
@@ -511,7 +519,12 @@ Vec3f EdForward() {
 }
 
 void SeedEditorCamera(PlayState* play) {
-    Camera* cam = Play_GetCamera(play, CAM_ID_MAIN);
+    // (from the shot showing now: the game's camera, or a cutscene's)
+    s16 from = (sCam != 0) ? sPrevCam : play->activeCamera;
+    Camera* cam = ((from >= 0) && (from < NUM_CAMS)) ? play->cameraPtrs[from] : nullptr;
+    if (cam == nullptr) {
+        cam = Play_GetCamera(play, CAM_ID_MAIN);
+    }
     Player* p = GET_PLAYER(play);
     if (cam != nullptr) {
         sEdEye = cam->eye;
@@ -769,6 +782,205 @@ void CutsceneFrame(PlayState* play) {
     PlaceMoves(play, cs, sCs.frame);
 }
 
+// ---- The game's own cutscenes: their camera reshot ----
+// Each game cutscene is known by its script (its resource's name, or for one without, the area and its data's hash).
+// Its shots: keys at its frames: cut to a shot and hold it, glide from it to the next, or back to the game's camera.
+enum GcsMode { GCS_CUT, GCS_GLIDE, GCS_GAME, GCS_MODE_COUNT };
+const char* sGcsModeNames[GCS_MODE_COUNT] = { "Cut to it, hold it", "Glide to the next", "The game's camera from here" };
+
+struct GcsKey {
+    s32 frame = 0;
+    Vec3f eye = { 0.0f, 0.0f, 0.0f };
+    Vec3f at = { 0.0f, 0.0f, 0.0f };
+    f32 fov = 60.0f;
+    int mode = GCS_CUT;
+};
+struct GameCs {
+    std::string name;
+    s32 scene = -1;
+    s32 entrance = -1;
+    s32 csIndex = -1; // (0xFFF0..: an area's entrance cutscene, played again from the Studio)
+    s32 length = 0;
+    bool on = true;
+    std::vector<GcsKey> keys;
+};
+std::map<std::string, GameCs> sGameCs;
+bool sGameCsDirty = false;
+bool sHold = false;
+s32 sHoldFrame = 0;
+std::string sGcsSel; // (the one shown in the tab when none is playing)
+
+// The playing cutscene's script: its id, and its data
+const s32* GameCsData(PlayState* play) {
+    void* seg = play->csCtx.segment;
+    if (seg == nullptr) {
+        return nullptr;
+    }
+    if (ResourceMgr_OTRSigCheck((char*)seg)) {
+        return ResourceMgr_LoadCSByName((const char*)seg);
+    }
+    return (const s32*)seg;
+}
+
+std::string GameCsId(PlayState* play) {
+    void* seg = play->csCtx.segment;
+    if (seg == nullptr) {
+        return "";
+    }
+    if (ResourceMgr_OTRSigCheck((char*)seg)) {
+        std::string path = (const char*)seg;
+        if (path.rfind("__OTR__", 0) == 0) {
+            path = path.substr(7);
+        }
+        return path;
+    }
+    const s32* d = (const s32*)seg;
+    u32 h = 2166136261u;
+    for (int i = 0; i < 32; i++) {
+        h = (h ^ (u32)d[i]) * 16777619u;
+    }
+    char b[48];
+    snprintf(b, sizeof(b), "scene%d_%08X", play->sceneNum, h);
+    return b;
+}
+
+s32 GameCsLength(PlayState* play) {
+    const s32* d = GameCsData(play);
+    return (d != nullptr) ? d[1] : 0;
+}
+
+bool GameCsPlaying(PlayState* play) {
+    return (play->csCtx.state != CS_STATE_IDLE) && (play->csCtx.segment != nullptr);
+}
+
+void SaveGameCs() {
+    json j = json::object();
+    for (auto& [id, c] : sGameCs) {
+        json cj = { { "name", c.name },         { "scene", c.scene },   { "entrance", c.entrance },
+                    { "csIndex", c.csIndex },    { "length", c.length }, { "on", c.on } };
+        cj["keys"] = json::array();
+        for (auto& k : c.keys) {
+            cj["keys"].push_back({ { "frame", k.frame },
+                                   { "eye", V3(k.eye) },
+                                   { "at", V3(k.at) },
+                                   { "fov", k.fov },
+                                   { "mode", k.mode } });
+        }
+        j[id] = cj;
+    }
+    try {
+        std::filesystem::create_directories(StudioDir());
+        std::ofstream f(StudioDir() + "/game_cutscenes.json");
+        f << j.dump(2);
+        sGameCsDirty = false;
+        sStatus = "Saved the game cutscenes' shots";
+    } catch (...) {
+        sStatus = "Couldn't save the game cutscenes' shots";
+    }
+}
+
+void LoadGameCs() {
+    sGameCs.clear();
+    std::ifstream f(StudioDir() + "/game_cutscenes.json");
+    if (!f.good()) {
+        return;
+    }
+    try {
+        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        json j = json::parse(text, nullptr, true, true);
+        for (auto& [id, cj] : j.items()) {
+            GameCs c;
+            c.name = Get<std::string>(cj, "name", id);
+            c.scene = Get<s32>(cj, "scene", -1);
+            c.entrance = Get<s32>(cj, "entrance", -1);
+            c.csIndex = Get<s32>(cj, "csIndex", -1);
+            c.length = Get<s32>(cj, "length", 0);
+            c.on = Get<bool>(cj, "on", true);
+            for (auto& k : cj.value("keys", json::array())) {
+                GcsKey g;
+                g.frame = Get<s32>(k, "frame", 0);
+                g.eye = ReadV3(k, "eye");
+                g.at = ReadV3(k, "at");
+                g.fov = Get<f32>(k, "fov", 60.0f);
+                g.mode = CLAMP(Get<int>(k, "mode", 0), 0, GCS_MODE_COUNT - 1);
+                c.keys.push_back(g);
+            }
+            sGameCs[id] = c;
+        }
+    } catch (...) {
+        sStatus = "mods/studio/game_cutscenes.json has an error: no reshot cutscenes";
+    }
+}
+
+GameCs& GameCsFor(PlayState* play, const std::string& id) {
+    auto it = sGameCs.find(id);
+    if (it != sGameCs.end()) {
+        return it->second;
+    }
+    GameCs c;
+    c.name = SohUtils::GetSceneName(play->sceneNum) + " - " + id.substr(id.rfind('/') == std::string::npos ? 0 : id.rfind('/') + 1);
+    c.scene = play->sceneNum;
+    c.entrance = gSaveContext.entranceIndex;
+    c.csIndex = (gSaveContext.cutsceneIndex >= 0xFFF0) ? gSaveContext.cutsceneIndex : -1;
+    c.length = GameCsLength(play);
+    sGameCs[id] = c;
+    return sGameCs[id];
+}
+
+// The reshot camera at a frame (false: the game's own)
+bool GameCsShot(const GameCs& c, s32 frame, CamKey* out) {
+    if (!c.on || c.keys.empty()) {
+        return false;
+    }
+    std::vector<GcsKey> k = c.keys;
+    std::sort(k.begin(), k.end(), [](const GcsKey& a, const GcsKey& b) { return a.frame < b.frame; });
+    int cur = -1;
+    for (int i = 0; i < (int)k.size(); i++) {
+        if (k[i].frame <= frame) {
+            cur = i;
+        }
+    }
+    if ((cur < 0) || (k[cur].mode == GCS_GAME)) {
+        return false;
+    }
+    const GcsKey& a = k[cur];
+    out->eye = a.eye;
+    out->at = a.at;
+    out->fov = a.fov;
+    if ((a.mode == GCS_GLIDE) && (cur + 1 < (int)k.size()) && (k[cur + 1].mode != GCS_GAME)) {
+        const GcsKey& b = k[cur + 1];
+        f32 t = (f32)(frame - a.frame) / (f32)MAX(b.frame - a.frame, 1);
+        t = t * t * (3.0f - 2.0f * t);
+        out->eye = { a.eye.x + (b.eye.x - a.eye.x) * t, a.eye.y + (b.eye.y - a.eye.y) * t, a.eye.z + (b.eye.z - a.eye.z) * t };
+        out->at = { a.at.x + (b.at.x - a.at.x) * t, a.at.y + (b.at.y - a.at.y) * t, a.at.z + (b.at.z - a.at.z) * t };
+        out->fov = a.fov + (b.fov - a.fov) * t;
+    }
+    return true;
+}
+
+// While a game cutscene plays: held at a frame (for reshooting), and its reshot camera
+void GameCsFrame(PlayState* play) {
+    if (!GameCsPlaying(play)) {
+        sHold = false;
+        if (sCamOwner == OWN_GAMECS) {
+            StudioCameraOff(play);
+        }
+        return;
+    }
+    if (sHold) {
+        // (it moves on one frame each time it's run, after the actors: put back one before the frame held)
+        play->csCtx.frames = (u16)MAX(sHoldFrame - 1, 0);
+    }
+    auto it = sGameCs.find(GameCsId(play));
+    CamKey k;
+    s32 frame = sHold ? sHoldFrame : (s32)play->csCtx.frames + 1;
+    if ((sEdCam == ED_GAME) && (it != sGameCs.end()) && GameCsShot(it->second, frame, &k)) {
+        StudioCamera(play, OWN_GAMECS, k.eye, k.at, k.fov);
+    } else if (sCamOwner == OWN_GAMECS) {
+        StudioCameraOff(play);
+    }
+}
+
 // ---- The Studio's frame, in play (after Link's update) ----
 
 int sMusicDelay = -1;
@@ -788,6 +1000,7 @@ void OnFrame() {
         if (sEdCam != ED_GAME) {
             sEdCam = ED_GAME;
         }
+        sHold = false; // (nothing held with the Studio closed)
         if (sCs.preview) {
             CutsceneEnd(play);
         }
@@ -843,9 +1056,14 @@ void OnFrame() {
             return;
         }
     }
+    // a game cutscene: held, reshot
+    GameCsFrame(play);
     // the editor's own view
     if (sEdCam != ED_GAME) {
         EditorCameraFrame(play);
+        return;
+    }
+    if (gameCutscene) {
         return;
     }
     if (sCamOwner == OWN_EDITOR) {
@@ -1564,7 +1782,9 @@ void DrawMusicTab(PlayState* play) {
 
 // The shot the Studio's camera has now (or the game's)
 void CurrentShot(PlayState* play, Vec3f* eye, Vec3f* at, f32* fov) {
-    Camera* cam = Play_GetCamera(play, (sCam != 0) ? sCam : CAM_ID_MAIN);
+    // (the Studio's own camera, or whichever is showing: the game's, or a cutscene's)
+    s16 id = (sCam != 0) ? sCam : play->activeCamera;
+    Camera* cam = ((id >= 0) && (id < NUM_CAMS)) ? play->cameraPtrs[id] : nullptr;
     if (cam == nullptr) {
         cam = Play_GetCamera(play, CAM_ID_MAIN);
     }
@@ -2053,6 +2273,198 @@ void DrawCutscenesTab(PlayState* play) {
     }
 }
 
+// The game's own cutscenes: pick one, hold it at a frame, frame a new shot with the Studio's camera, keep it
+void DrawGameCutscenesTab(PlayState* play) {
+    bool playing = GameCsPlaying(play);
+    std::string id = playing ? GameCsId(play) : sGcsSel;
+    if (playing) {
+        s32 frame = sHold ? sHoldFrame : (s32)play->csCtx.frames;
+        ImGui::TextColored(ImVec4(0.6f, 1.0f, 0.6f, 1.0f), "Playing: %s", id.c_str());
+        ImGui::Text("Frame %d of %d", frame, GameCsLength(play));
+        if (ImGui::Button(sHold ? "Go on" : "Hold here")) {
+            sHold = !sHold;
+            sHoldFrame = (s32)play->csCtx.frames;
+        }
+        if (sHold) {
+            ImGui::SameLine();
+            if (ImGui::Button("-10")) {
+                sHoldFrame = MAX(sHoldFrame - 10, 0);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("-1")) {
+                sHoldFrame = MAX(sHoldFrame - 1, 0);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("+1")) {
+                sHoldFrame++;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("+10")) {
+                sHoldFrame += 10;
+            }
+        }
+        ImGui::TextDisabled("Holding replays the frame held, over and over (a text box or a sound on that very frame can "
+                            "come again); stepping back is rough, as the game only goes forward.");
+        int cam = sEdCam;
+        ImGui::RadioButton("The cutscene's camera", &cam, ED_GAME);
+        ImGui::SameLine();
+        ImGui::RadioButton("The Studio's (fly) camera", &cam, ED_FLY);
+        if (cam != sEdCam) {
+            if (cam == ED_FLY) {
+                SeedEditorCamera(play);
+            }
+            sEdCam = cam;
+        }
+        static int sMode = GCS_CUT;
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::Combo("New shot", &sMode, sGcsModeNames, GCS_MODE_COUNT);
+        if (ImGui::Button("Keep this shot at this frame")) {
+            GameCs& c = GameCsFor(play, id);
+            GcsKey k;
+            k.frame = frame;
+            k.mode = sMode;
+            CurrentShot(play, &k.eye, &k.at, &k.fov);
+            // (one shot to a frame: a new one there replaces it)
+            c.keys.erase(std::remove_if(c.keys.begin(), c.keys.end(), [&](const GcsKey& o) { return o.frame == frame; }),
+                         c.keys.end());
+            c.keys.push_back(k);
+            SaveGameCs();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("The shot showing now (the Studio's camera, or the cutscene's own) kept for this frame "
+                              "of this cutscene: from now on it plays with it. Saved at once.");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("The game's camera from this frame")) {
+            GameCs& c = GameCsFor(play, id);
+            GcsKey k;
+            k.frame = frame;
+            k.mode = GCS_GAME;
+            c.keys.erase(std::remove_if(c.keys.begin(), c.keys.end(), [&](const GcsKey& o) { return o.frame == frame; }),
+                         c.keys.end());
+            c.keys.push_back(k);
+            SaveGameCs();
+        }
+    } else {
+        ImGui::TextWrapped("No game cutscene is playing. Start one (below, or as you play), then Hold it at a frame, "
+                           "fly the Studio's camera to the shot you want, and keep it: from then on the cutscene "
+                           "plays with your shot. Kept in mods/studio/game_cutscenes.json.");
+        sHold = false;
+    }
+    ImGui::Separator();
+    // this area's own cutscenes (an entrance's cutscene layers), played from the start
+    ImGui::Text("This area's entrance cutscenes:");
+    for (int n = 0; n <= 10; n++) {
+        ImGui::PushID(n);
+        char b[16];
+        snprintf(b, sizeof(b), "%d", n);
+        if (ImGui::SmallButton(b) && (play->transitionTrigger == TRANS_TRIGGER_OFF)) {
+            sEdCam = ED_GAME;
+            gSaveContext.nextCutsceneIndex = (u16)(0xFFF0 + n);
+            play->nextEntranceIndex = (s16)gSaveContext.entranceIndex;
+            play->transitionTrigger = TRANS_TRIGGER_START;
+            play->transitionType = TRANS_TYPE_FADE_BLACK;
+        }
+        ImGui::PopID();
+        ImGui::SameLine();
+    }
+    ImGui::NewLine();
+    ImGui::TextDisabled("(an area without that cutscene just loads as it is)");
+    ImGui::Separator();
+    // the cutscenes reshot
+    ImGui::Text("Reshot cutscenes (%d):", (int)sGameCs.size());
+    ImGui::BeginChild("##gcs", ImVec2(0, 120), true);
+    for (auto& [cid, c] : sGameCs) {
+        ImGui::PushID(cid.c_str());
+        if (ImGui::Checkbox("##on", &c.on)) {
+            SaveGameCs();
+        }
+        ImGui::SameLine();
+        if (ImGui::Selectable(c.name.c_str(), id == cid)) {
+            sGcsSel = cid;
+        }
+        if ((c.csIndex >= 0xFFF0) && (c.entrance >= 0)) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Play") && (play->transitionTrigger == TRANS_TRIGGER_OFF)) {
+                sEdCam = ED_GAME;
+                gSaveContext.nextCutsceneIndex = (u16)c.csIndex;
+                play->nextEntranceIndex = (s16)c.entrance;
+                play->transitionTrigger = TRANS_TRIGGER_START;
+                play->transitionType = TRANS_TYPE_FADE_BLACK;
+            }
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    auto it = sGameCs.find(id);
+    if (it == sGameCs.end()) {
+        return;
+    }
+    GameCs& c = it->second;
+    char name[128];
+    snprintf(name, sizeof(name), "%s", c.name.c_str());
+    if (ImGui::InputText("Name", name, sizeof(name))) {
+        c.name = name;
+        sGameCsDirty = true;
+    }
+    std::sort(c.keys.begin(), c.keys.end(), [](const GcsKey& a, const GcsKey& b) { return a.frame < b.frame; });
+    int del = -1;
+    for (int i = 0; i < (int)c.keys.size(); i++) {
+        GcsKey& k = c.keys[i];
+        ImGui::PushID(i);
+        ImGui::SetNextItemWidth(70.0f);
+        sGameCsDirty |= ImGui::DragInt("##f", &k.frame, 1.0f, 0, 36000, "f %d");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(190.0f);
+        sGameCsDirty |= ImGui::Combo("##m", &k.mode, sGcsModeNames, GCS_MODE_COUNT);
+        if (playing && (id == GameCsId(play))) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Hold there")) {
+                sHold = true;
+                sHoldFrame = k.frame;
+            }
+            if (k.mode != GCS_GAME) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Retake")) {
+                    CurrentShot(play, &k.eye, &k.at, &k.fov);
+                    sGameCsDirty = true;
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("This shot becomes the one showing now");
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Fly from it")) {
+                    sEdEye = k.eye;
+                    Vec3f d = { k.at.x - k.eye.x, k.at.y - k.eye.y, k.at.z - k.eye.z };
+                    sEdYaw = atan2f(d.x, d.z);
+                    sEdPitch = atan2f(d.y, MAX(sqrtf(d.x * d.x + d.z * d.z), 0.001f));
+                    sEdFov = k.fov;
+                    sEdSeeded = true;
+                    sEdCam = ED_FLY;
+                }
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Delete")) {
+            del = i;
+        }
+        ImGui::PopID();
+    }
+    if (del >= 0) {
+        c.keys.erase(c.keys.begin() + del);
+        sGameCsDirty = true;
+    }
+    if (sGameCsDirty && ImGui::Button("Save the shots")) {
+        SaveGameCs();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Forget this cutscene's shots")) {
+        sGameCs.erase(it);
+        sGcsSel.clear();
+        SaveGameCs();
+    }
+}
+
 class GdfStudioWindow : public Ship::GuiWindow {
   public:
     using GuiWindow::GuiWindow;
@@ -2118,6 +2530,10 @@ void GdfStudioWindow::DrawElement() {
             DrawCamerasTab(play);
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Game cutscenes")) {
+            DrawGameCutscenesTab(play);
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Cutscenes")) {
             DrawCutscenesTab(play);
             ImGui::EndTabItem();
@@ -2172,6 +2588,7 @@ std::string GameText(const std::string& in) {
 
 void RegisterStudio() {
     LoadSounds();
+    LoadGameCs();
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnPlayerUpdate>(OnFrame);
     GameInteractor::Instance->RegisterGameHook<GameInteractor::OnSceneInit>([](int16_t) {
         // (a new area: its own camera gone with the old one; its music and its cutscenes from the start; what was
@@ -2184,6 +2601,7 @@ void RegisterStudio() {
         sCs = CsPlay();
         sEdCam = ED_GAME;
         sEdSeeded = false;
+        sHold = false;
         sAreaKey.clear();
         sCsDone.clear();
         sCsInside.clear();
