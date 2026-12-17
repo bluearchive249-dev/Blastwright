@@ -350,8 +350,17 @@ bool Scene_CommandAlternateHeaderList(PlayState* play, SOH::ISceneCommand* cmd) 
     // osSyncPrintf("\n[ZU]sceneset counter=[%X]", gSaveContext.sceneLayer);
 
     if (gSaveContext.sceneLayer != 0) {
+        // SoH: "Play as Ganondorf": a layer the area doesn't have (an entrance cutscene asked for by a warp, as the
+        // Studio's or the debug warp screen's): the area as it is, not a read past the end of its list of layers;
+        // and no entrance cutscene where the area has none
         SOH::Scene* desiredHeader =
-            std::static_pointer_cast<SOH::Scene>(cmdHeaders->headers[gSaveContext.sceneLayer - 1]).get();
+            ((size_t)(gSaveContext.sceneLayer - 1) < cmdHeaders->headers.size())
+                ? std::static_pointer_cast<SOH::Scene>(cmdHeaders->headers[gSaveContext.sceneLayer - 1]).get()
+                : nullptr;
+        if ((desiredHeader == nullptr) && (gSaveContext.sceneLayer >= 4) && (gSaveContext.cutsceneIndex >= 0xFFF0) &&
+            (gSaveContext.cutsceneIndex <= 0xFFFA)) {
+            gSaveContext.cutsceneIndex = 0;
+        }
 
         if (desiredHeader != nullptr) {
             OTRScene_ExecuteCommands(play, desiredHeader);

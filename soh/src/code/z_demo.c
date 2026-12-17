@@ -2123,6 +2123,14 @@ void func_80068DC0(PlayState* play, CutsceneContext* csCtx) {
 void func_80068ECC(PlayState* play, CutsceneContext* csCtx) {
     u8 i;
 
+    // SoH: "Play as Ganondorf": an entrance cutscene asked for where the area has none (by a warp): none, rather than
+    // a cutscene run from no script at all
+    if ((gSaveContext.cutsceneIndex >= 0xFFF0) && (gSaveContext.cutsceneIndex <= 0xFFFA) && (csCtx->segment == NULL) &&
+        (csCtx->state == CS_STATE_IDLE)) {
+        gSaveContext.cutsceneIndex = 0;
+        return;
+    }
+
     if ((gSaveContext.cutsceneTrigger != 0) && (csCtx->state == CS_STATE_IDLE) && !Player_InCsMode(play)) {
         gSaveContext.cutsceneIndex = 0xFFFD;
     }
